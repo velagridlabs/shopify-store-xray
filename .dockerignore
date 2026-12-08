@@ -1,0 +1,8 @@
+node_modules
+storage
+apify_storage
+.git
+.env
+.env.*
+test
+*.log

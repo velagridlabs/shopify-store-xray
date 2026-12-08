@@ -1,0 +1,15 @@
+{
+  "actorSpecification": 1,
+  "name": "shopify-store-xray",
+  "title": "Shopify & E-Com Store X-Ray — Apps, Theme & Emails",
+  "description": "E-commerce store intelligence by VelaGrid Labs: detects 9 platforms (Shopify, WooCommerce, Magento & more), 95+ apps, ad pixels and payment methods, Shopify themes, catalog pricing, social profiles and DNS MX-verified contact emails. No proxies needed.",
+  "version": "1.0",
+  "meta": {
+    "templateId": "js-empty"
+  },
+  "input": "./input_schema.json",
+  "storages": {
+    "dataset": "./dataset_schema.json"
+  },
+  "dockerfile": "../Dockerfile"
+}

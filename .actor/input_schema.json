@@ -1,0 +1,57 @@
+{
+  "title": "Shopify & E-Com Store X-Ray Input",
+  "description": "Provide one or more e-commerce store domains or URLs to X-Ray their tech stack, Shopify theme, catalog pricing, social links, and MX-verified contact emails.",
+  "type": "object",
+  "schemaVersion": 1,
+  "properties": {
+    "domains": {
+      "title": "Store Domains or URLs",
+      "type": "array",
+      "description": "List of e-commerce store domains or full URLs to analyze (e.g., allbirds.com or https://gymshark.com). Duplicates are automatically skipped.",
+      "editor": "stringList",
+      "prefill": [
+        "allbirds.com",
+        "brooklinen.com",
+        "colourpop.com"
+      ],
+      "minItems": 1
+    },
+    "checkCatalog": {
+      "title": "Analyze Product Catalog & Pricing",
+      "type": "boolean",
+      "description": "Fetch /products.json and /meta.json on Shopify stores to compute sample catalog size, min/avg/max pricing, currency, in-stock ratio, top vendors, top product types, and latest product update timestamp.",
+      "default": true
+    },
+    "extractContacts": {
+      "title": "Crawl Contact & Legal Pages",
+      "type": "boolean",
+      "description": "Visit up to 3 high-signal contact/legal pages (/pages/contact, /policies/contact-information, /policies/legal-notice, or discovered contact/imprint links) to uncover emails, phone numbers, and social profiles (hard limit: 4 HTML pages per store).",
+      "default": true
+    },
+    "verifyEmailMx": {
+      "title": "Verify Emails via Live DNS MX",
+      "type": "boolean",
+      "description": "Run live DNS MX validation (3s timeout, cached per domain) on discovered email domains and store domains, and identify email providers (Google Workspace, Microsoft 365, Proton, Zoho, Proofpoint, Mimecast, etc.).",
+      "default": true
+    },
+    "maxConcurrency": {
+      "title": "Max Concurrency",
+      "type": "integer",
+      "description": "Number of stores to analyze concurrently (1 to 20).",
+      "default": 5,
+      "minimum": 1,
+      "maximum": 20
+    },
+    "requestTimeoutMs": {
+      "title": "Request Timeout (ms)",
+      "type": "integer",
+      "description": "HTTP timeout per request in milliseconds (3,000 to 30,000).",
+      "default": 12000,
+      "minimum": 3000,
+      "maximum": 30000
+    }
+  },
+  "required": [
+    "domains"
+  ]
+}

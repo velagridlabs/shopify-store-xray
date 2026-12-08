@@ -1,0 +1,135 @@
+{
+  "actorSpecification": 1,
+  "fields": {
+    "type": "object",
+    "properties": {
+      "domain": { "type": "string" },
+      "url": { "type": "string" },
+      "status": { "type": "string" },
+      "platform": { "type": ["string", "null"] },
+      "themeName": { "type": ["string", "null"] },
+      "currency": { "type": ["string", "null"] },
+      "appCount": { "type": "integer" },
+      "apps": { "type": "array", "items": { "type": "string" } },
+      "pixels": { "type": "array", "items": { "type": "string" } },
+      "payments": { "type": "array", "items": { "type": "string" } },
+      "productSampleCount": { "type": ["integer", "null"] },
+      "priceMin": { "type": ["number", "null"] },
+      "priceAvg": { "type": ["number", "null"] },
+      "priceMax": { "type": ["number", "null"] },
+      "inStockRatio": { "type": ["number", "null"] },
+      "primaryEmail": { "type": ["string", "null"] },
+      "emails": { "type": "array", "items": { "type": "string" } },
+      "domainMxValid": { "type": ["boolean", "null"] },
+      "emailProvider": { "type": ["string", "null"] },
+      "phones": { "type": "array", "items": { "type": "string" } },
+      "socials": { "type": "object" },
+      "error": { "type": ["string", "null"] }
+    }
+  },
+  "views": {
+    "overview": {
+      "title": "Store X-Ray Overview",
+      "description": "High-signal overview of analyzed e-commerce stores: platform, theme, installed apps, catalog pricing, and MX-verified contact details.",
+      "transformation": {
+        "fields": [
+          "domain",
+          "url",
+          "status",
+          "platform",
+          "themeName",
+          "currency",
+          "appCount",
+          "apps",
+          "pixels",
+          "payments",
+          "productSampleCount",
+          "priceAvg",
+          "inStockRatio",
+          "primaryEmail",
+          "domainMxValid",
+          "emailProvider",
+          "phones",
+          "error"
+        ]
+      },
+      "display": {
+        "component": "table",
+        "properties": {
+          "domain": {
+            "label": "Domain",
+            "format": "text"
+          },
+          "url": {
+            "label": "Store URL",
+            "format": "link"
+          },
+          "status": {
+            "label": "Status",
+            "format": "text"
+          },
+          "platform": {
+            "label": "Platform",
+            "format": "text"
+          },
+          "themeName": {
+            "label": "Shopify Theme",
+            "format": "text"
+          },
+          "currency": {
+            "label": "Currency",
+            "format": "text"
+          },
+          "appCount": {
+            "label": "Apps",
+            "format": "number"
+          },
+          "apps": {
+            "label": "Detected Tech Stack",
+            "format": "array"
+          },
+          "pixels": {
+            "label": "Ad Pixels",
+            "format": "array"
+          },
+          "payments": {
+            "label": "Payments",
+            "format": "array"
+          },
+          "productSampleCount": {
+            "label": "Products (Sample)",
+            "format": "number"
+          },
+          "priceAvg": {
+            "label": "Avg Price",
+            "format": "number"
+          },
+          "inStockRatio": {
+            "label": "In-Stock Ratio",
+            "format": "number"
+          },
+          "primaryEmail": {
+            "label": "Primary Email",
+            "format": "text"
+          },
+          "domainMxValid": {
+            "label": "MX Valid",
+            "format": "boolean"
+          },
+          "emailProvider": {
+            "label": "Email Provider",
+            "format": "text"
+          },
+          "phones": {
+            "label": "Phones",
+            "format": "array"
+          },
+          "error": {
+            "label": "Error",
+            "format": "text"
+          }
+        }
+      }
+    }
+  }
+}
