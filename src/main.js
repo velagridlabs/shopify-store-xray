@@ -6,6 +6,26 @@ import { analyzeStore } from './analyzer.js';
 export const CHARGE_EVENT_NAME = 'store-analyzed';
 
 /**
+ * Push one record, retrying transient platform errors (e.g. API timeouts) so a billed row is
+ * never silently lost. Throws the last error after `attempts` tries.
+ */
+export async function pushWithRetry(pushData, record, logger = log, { attempts = 3, baseDelayMs = 1000 } = {}) {
+    let lastErr;
+    for (let i = 1; i <= attempts; i += 1) {
+        try {
+            return await pushData(record);
+        } catch (err) {
+            lastErr = err;
+            if (i < attempts) {
+                logger.warning(`pushData failed (attempt ${i}/${attempts}): ${err?.message || err}; retrying.`);
+                await new Promise((r) => setTimeout(r, baseDelayMs * i));
+            }
+        }
+    }
+    throw lastErr;
+}
+
+/**
  * Clamp a numeric input into an integer within [min, max], falling back to defaultVal.
  * @param {unknown} value
  * @param {number} min
@@ -127,9 +147,18 @@ export async function runBilledPipeline({
         }
 
         // Charge Pay-per-Event ONLY after successful store analysis
-        const chargeResult = await charge({ eventName: CHARGE_EVENT_NAME, count: 1 });
+        let chargeResult;
+        let chargeFailed = false;
+        try {
+            chargeResult = await charge({ eventName: CHARGE_EVENT_NAME, count: 1 });
+        } catch (err) {
+            // The platform may have registered the charge before the client call failed
+            // (e.g. an API timeout). Deliver the row anyway so a user is never billed for nothing.
+            chargeFailed = true;
+            logger.warning(`Charge call for "${result.domain}" failed (${err?.message || err}); delivering the record anyway.`);
+        }
 
-        if (isPpe && (chargeResult?.chargedCount ?? 0) <= 0) {
+        if (!chargeFailed && isPpe && (chargeResult?.chargedCount ?? 0) <= 0) {
             chargeLimitReached = true;
             skippedDueToBudget += 1;
             logger.info(`Skipped pushing "${result.domain}" because Pay-per-Event budget limit was reached.`);
@@ -140,7 +169,8 @@ export async function runBilledPipeline({
         state.done[storeKey(domain)] = 'ok';
         state.charged += chargeResult?.chargedCount ?? 0;
 
-        await pushData(result);
+        // A billed row must reach the dataset: retry transient platform errors
+        await pushWithRetry(pushData, result, logger);
         state.succeeded += 1;
 
         logger.info(

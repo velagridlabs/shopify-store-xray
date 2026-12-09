@@ -296,4 +296,38 @@ describe('Pay-per-Event billing', () => {
         );
         assert.equal(sanitizeDomains(['a.com', 'b.a.com', 'file:///etc/passwd', 'ftp://a.com']).length, 4);
     });
+
+    const okAnalyze = async (domain) => ({ status: 'ok', domain, emails: [] });
+
+    it('still delivers the row when the charge call throws after the platform billed it', async () => {
+        const rows = [];
+        const totals = await runBilledPipeline({
+            domains: ['a.example'], maxConcurrency: 1, isPpe: true, state: {}, logger: quiet,
+            getRemainingBudget: () => 10, analyze: okAnalyze,
+            charge: async () => { throw new Error('timeout of 30000ms exceeded'); },
+            pushData: async (row) => { rows.push(row); },
+        });
+        assert.equal(rows.length, 1);
+        assert.equal(totals.succeeded, 1);
+        assert.equal(totals.failed, 0);
+    });
+
+    it('retries a transient pushData failure so a billed row is not lost', async () => {
+        const rows = [];
+        let calls = 0;
+        const totals = await runBilledPipeline({
+            domains: ['a.example'], maxConcurrency: 1, isPpe: true, state: {}, logger: quiet,
+            getRemainingBudget: () => 10, analyze: okAnalyze,
+            charge: async () => ({ chargedCount: 1, eventChargeLimitReached: false }),
+            pushData: async (row) => {
+                calls += 1;
+                if (calls === 1) throw new Error('timeout of 30000ms exceeded');
+                rows.push(row);
+            },
+        });
+        assert.equal(calls, 2);
+        assert.equal(rows.length, 1);
+        assert.equal(totals.chargedEvents, 1);
+        assert.equal(totals.succeeded, 1);
+    });
 });
