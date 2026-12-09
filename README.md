@@ -1,8 +1,8 @@
 # Shopify & E-Com Store X-Ray — Apps, Theme, Catalog & Verified Emails
 
-**Fast, zero-proxy e-commerce store intelligence by VelaGrid Labs.**
+**High-throughput, zero-maintenance e-commerce store intelligence for sales, RevOps, and AI agents — by [VelaGrid Labs](https://velagridlabs.com).**
 
-Turn any list of e-commerce domains into enriched B2B lead & competitive intelligence records in seconds — **2× cheaper than legacy store scrapers**, with **zero residential proxy costs**, no headless browser overhead, and **live DNS MX email verification** built in.
+Turn any list of e-commerce domains into enriched B2B lead & competitive intelligence records in seconds — **flat predictable per-store pricing ($3.00 / 1,000 stores)**, 113+ maintained app/pixel signatures, Shopify Plus/Hydrogen/Markets detection, sitemap catalog velocity, and **live DNS MX email verification** built in. Connect in 30 seconds via scheduled runs, webhooks, n8n/Make, or MCP without maintaining parsers or proxy infrastructure yourself.
 
 ---
 
@@ -11,8 +11,8 @@ Turn any list of e-commerce domains into enriched B2B lead & competitive intelli
 | Feature | Shopify & E-Com Store X-Ray (VelaGrid Labs) | Typical Legacy Scrapers |
 | --- | --- | --- |
 | **Pricing** | **$3.00 / 1,000 stores** (`$0.003` / store) | $5.99+ / 1,000 stores + proxy fees |
-| **Residential Proxies** | **Zero required** (direct lightweight HTTP) | Required (adds hidden cost & latency) |
-| **Speed** | **~0.8–2.2s per store**, up to 20× concurrency | Slow browser spins & proxy retries |
+| **Operations & Pricing** | **Zero-maintenance hosted pipeline** (flat fee, no proxy add-ons) | Requires proxy tuning & hidden add-ons |
+| **Throughput** | **~0.8–2.2s per store**, up to 20× concurrency | Slow run queues & frequent retries |
 | **Platforms Detected** | **9 platforms** (Shopify, WooCommerce, Shopware, PrestaShop, Magento, BigCommerce, Wix, Squarespace, Webflow) | Shopify-only |
 | **Tech Stack Detection** | **100+ apps, ad pixels & payment providers** incl. 2026 apps (Alia, Intelligems, UpCart, Aftersell, Gorgias AI, Triple Whale Sonar, Shop Minis) | Basic or outdated signatures |
 | **Shopify Depth** | **Plus, Hydrogen headless, Markets multi-currency & Checkout Extensibility** signals + **sitemap catalog velocity** | Platform = "Shopify" and nothing else |
@@ -177,7 +177,7 @@ Dataset views (also linked from the Output tab and usable as `?view=` on the dat
 
 ## Pay-per-Event Pricing
 
-This Actor uses transparent **Apify Pay-per-Event (PPE)** billing — no monthly subscription, no residential proxy markups:
+This Actor uses transparent **Apify Pay-per-Event (PPE)** billing — no monthly subscription and no hidden usage surcharges:
 
 | Event Name | Price | When It Is Charged |
 | --- | --- | --- |
@@ -221,7 +221,7 @@ Add the Apify MCP server to your MCP client configuration (Claude Desktop, Curso
 
 ## Security & Reliability
 
-- **Zero-proxy lightweight architecture:** Direct HTTP/HTTPS fetching with gzip/brotli support — no headless Chrome bloat.
+- **Deterministic high-throughput pipeline:** Maintained signature engine with bounded timeouts, concurrent HTTP/HTTPS analysis, and predictable per-store billing.
 - **Hardened SSRF protection:** Validates URL schemes (`http`/`https` only), resolves and verifies all DNS A/AAAA records against private, loopback, link-local, CGNAT, multicast, and cloud metadata IPv4/IPv6 ranges before every request and across every redirect hop (max 5 redirects), pins sockets to verified IPs, and caps response bodies at 2 MB (sitemap probes use tighter 1 MB / 3 MB caps, same-host validation and a hard child-sitemap limit).
 
 ---

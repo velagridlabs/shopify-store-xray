@@ -1,7 +1,7 @@
 {
   "name": "shopify-store-xray",
   "version": "1.0.0",
-  "description": "Shopify & E-Com Store X-Ray by VelaGrid Labs — detect platform, 70+ apps & pixels, Shopify theme, catalog pricing, social profiles, and MX-verified contact emails with zero residential proxies.",
+  "description": "Shopify & E-Com Store X-Ray by VelaGrid Labs — zero-maintenance e-commerce intelligence pipeline detecting 9 platforms, 113+ apps & pixels, Plus/Markets/Hydrogen signals, sitemap catalog velocity, pricing, and MX-verified contacts.",
   "type": "module",
   "main": "src/main.js",
   "engines": {
