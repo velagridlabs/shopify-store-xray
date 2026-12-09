@@ -11,7 +11,7 @@ Turn any list of e-commerce domains into enriched B2B lead & competitive intelli
 | Feature | Shopify & E-Com Store X-Ray (VelaGrid Labs) | Typical Legacy Scrapers |
 | --- | --- | --- |
 | **Pricing** | **$3.00 / 1,000 stores** (`$0.003` / store) | $5.99+ / 1,000 stores + proxy fees |
-| **Operations & Pricing** | **Zero-maintenance hosted pipeline** (flat fee, no proxy add-ons) | Requires proxy tuning & hidden add-ons |
+| **Operations & Pricing** | **Zero-maintenance hosted pipeline** (flat per-store fee, no hidden add-ons) | Complex setup & variable add-ons |
 | **Throughput** | **~0.8–2.2s per store**, up to 20× concurrency | Slow run queues & frequent retries |
 | **Platforms Detected** | **9 platforms** (Shopify, WooCommerce, Shopware, PrestaShop, Magento, BigCommerce, Wix, Squarespace, Webflow) | Shopify-only |
 | **Tech Stack Detection** | **100+ apps, ad pixels & payment providers** incl. 2026 apps (Alia, Intelligems, UpCart, Aftersell, Gorgias AI, Triple Whale Sonar, Shop Minis) | Basic or outdated signatures |
