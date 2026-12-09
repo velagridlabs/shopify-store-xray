@@ -1,0 +1,20 @@
+{
+  "$schema": "https://apify.com/schemas/v1/output.ide.json",
+  "actorOutputSchemaVersion": 1,
+  "title": "Shopify & E-Com Store X-Ray Output",
+  "description": "Structured per-store intelligence records in the default dataset and a run summary in the default key-value store.",
+  "properties": {
+    "results": {
+      "type": "string",
+      "title": "Store X-Ray Results",
+      "description": "Analyzed e-commerce store records (platform, Shopify theme, detected apps, ad pixels, payment methods, catalog pricing, social profiles, and DNS MX-verified contact emails) stored in the default dataset.",
+      "template": "{{links.apiDefaultDatasetUrl}}/items"
+    },
+    "summary": {
+      "type": "string",
+      "title": "Run Summary",
+      "description": "JSON summary of the Actor run (total input domains, succeeded, failed, charged events, budget status, and timing) stored in the OUTPUT key-value store record.",
+      "template": "{{links.apiDefaultKeyValueStoreUrl}}/records/OUTPUT"
+    }
+  }
+}
