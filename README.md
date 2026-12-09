@@ -14,7 +14,8 @@ Turn any list of e-commerce domains into enriched B2B lead & competitive intelli
 | **Residential Proxies** | **Zero required** (direct lightweight HTTP) | Required (adds hidden cost & latency) |
 | **Speed** | **~0.8–2.2s per store**, up to 20× concurrency | Slow browser spins & proxy retries |
 | **Platforms Detected** | **9 platforms** (Shopify, WooCommerce, Shopware, PrestaShop, Magento, BigCommerce, Wix, Squarespace, Webflow) | Shopify-only |
-| **Tech Stack Detection** | **95+ apps, ad pixels & payment providers** | Basic or outdated signatures |
+| **Tech Stack Detection** | **100+ apps, ad pixels & payment providers** incl. 2026 apps (Alia, Intelligems, UpCart, Aftersell, Gorgias AI, Triple Whale Sonar, Shop Minis) | Basic or outdated signatures |
+| **Shopify Depth** | **Plus, Hydrogen headless, Markets multi-currency & Checkout Extensibility** signals + **sitemap catalog velocity** | Platform = "Shopify" and nothing else |
 | **Email Quality** | Deep contact/legal crawl + **live DNS MX & provider check** | Raw unverified regex dumps |
 | **Failed Stores** | **$0 charged** (only pay on successful analysis) | Charged on empty/error rows |
 
@@ -22,26 +23,33 @@ Turn any list of e-commerce domains into enriched B2B lead & competitive intelli
 
 ## What It Extracts
 
-For every store domain or URL, the Actor returns structured intelligence across five layers:
+For every store domain or URL, the Actor returns structured intelligence across six layers:
 
 1. **Platform & Shopify Theme X-Ray**
-   - Detects **9 e-commerce platforms**: Shopify (plus Shopify Plus indicators), WooCommerce, Shopware, PrestaShop, Magento, BigCommerce, Wix, Squarespace, and Webflow.
+   - Detects **9 e-commerce platforms**: Shopify, WooCommerce, Shopware, PrestaShop, Magento, BigCommerce, Wix, Squarespace, and Webflow.
    - Extracts `myshopifyDomain`, `shopName`, `themeName`, `themeId`, `themeSchemaName`, `themeSchemaVersion`, HTML `language`, `title`, `metaDescription`, `currency`, and `country`.
-2. **95+ E-Commerce Apps, Ad Pixels & Payment Methods**
-   - **Email & SMS Marketing:** Klaviyo, Omnisend, Attentive, Postscript, Privy, Yotpo SMSBump, Drip, Mailchimp, ActiveCampaign, HubSpot, Brevo, Sendlane, Retention.com
+2. **100+ E-Commerce Apps, Ad Pixels & Payment Methods**
+   - **Email & SMS Marketing:** Klaviyo, Omnisend, Attentive, Postscript, Privy, Yotpo SMSBump, Drip, Mailchimp, ActiveCampaign, HubSpot, Brevo, Sendlane, Retention.com, **Alia** (popups)
    - **Reviews & UGC:** Judge.me, Yotpo, Loox, Okendo, Stamped.io, Reviews.io, Trustpilot, Junip, Bazaarvoice, Fera.ai
    - **Subscriptions & Loyalty:** Recharge, Skio, Bold Commerce, Loop Subscriptions, Stay AI, Smile.io, LoyaltyLion, Yotpo Loyalty, Rivo
-   - **Support & Live Chat:** Gorgias, Zendesk, Intercom, Tidio, Crisp, LiveChat, Freshchat, Richpanel, Gladly, Shopify Inbox
-   - **Merchandising & Builders:** Rebuy, Shogun, PageFly, GemPages, Zipify, Algolia, Searchspring, Klevu, Boost Commerce, Nosto, AfterShip, Loop Returns, Route, Tolstoy, Videowise
-   - **Ad Pixels & Attribution:** Meta Pixel, TikTok Pixel, Google Tag Manager, Google Analytics 4, Google Ads, Pinterest Tag, Snapchat Pixel, Reddit Pixel, Triple Whale, Northbeam, Elevar, Criteo, Microsoft UET
-   - **Analytics & Testing:** Hotjar, Microsoft Clarity, FullStory, Segment, Mixpanel, Optimizely, VWO, Dynamic Yield, Cloudflare
+   - **Support & Live Chat:** Gorgias, Zendesk, Intercom, Tidio, Crisp, LiveChat, Freshchat, Richpanel, Gladly, Shopify Inbox, **Gorgias AI**
+   - **Merchandising & Builders:** Rebuy, Shogun, PageFly, GemPages, Zipify, Algolia, Searchspring, Klevu, Boost Commerce, Nosto, AfterShip, Loop Returns, Route, Tolstoy, Videowise, **UpCart** (slide cart), **Aftersell** (post-purchase), **Shop Minis**
+   - **Ad Pixels & Attribution:** Meta Pixel, TikTok Pixel, Google Tag Manager, Google Analytics 4, Google Ads, Pinterest Tag, Snapchat Pixel, Reddit Pixel, Triple Whale, Northbeam, Elevar, Criteo, Microsoft UET, **Triple Whale Sonar**
+   - **Analytics & Testing:** Hotjar, Microsoft Clarity, FullStory, Segment, Mixpanel, Optimizely, VWO, Dynamic Yield, **Intelligems** (price testing), Cloudflare
    - **Payments & BNPL:** Shop Pay, Klarna, Afterpay, Affirm, Sezzle, Stripe, PayPal, Apple Pay, Mollie, Adyen, Amazon Pay
    - **Compliance & Localization:** OneTrust, Cookiebot, Pandectes, Usercentrics, accessiBe, Weglot, Global-e
 3. **Catalog & Pricing Intelligence (Shopify `/products.json` + `/meta.json`)**
    - `productSampleCount` (up to 250 sampled products), `publishedProductsCount` (exact store count when exposed), `priceMin`, `priceAvg`, `priceMax`, `currency`, `inStockRatio`, `topVendors`, `topProductTypes`, and `latestProductUpdatedAt`.
-4. **Contact, Legal & Social Discovery (Max 4 Pages / Store)**
+4. **Shopify Plus, Hydrogen, Markets & Checkout Signals (passive, zero extra requests)**
+   - `isShopifyPlus` + `shopifyPlusConfidence` (`none` / `low` / `medium` / `high`), `isHydrogenHeadless`, `hasShopifyMarkets`, `hasCheckoutExtensibility`, `detectedCurrencies`, and `platformSignals` (the raw evidence behind each flag, e.g. `markets:localization-form`, `hydrogen:oxygen-header`).
+   - Conservative by design: Plus needs at least two evidence points (a single weak hint stays `low` and does **not** set the flag); Hydrogen needs a Hydrogen/Oxygen marker or Remix + Storefront API together; Markets needs a localization form, market URL prefix, non-1.0 currency rate, 2+ hreflang locales or 2+ currencies.
+5. **Sitemap Catalog Velocity (bounded `/sitemap.xml` probe)**
+   - `sitemapProductCount`, `sitemapCollectionCount` (exact totals across all child sitemaps) and `newestCollectionAt` (UTC ISO-8601 date of the freshest collection) — how big the full catalog is and how actively the merchant is launching collections.
+   - Hard-bounded: max 1 index + 5 product + 3 collection sitemaps, 1 MB / 3 MB response caps, same-host only, SSRF-validated on every hop, linear-time scanning (no XML parser, no XXE). A missing, blocked, oversized or malformed sitemap returns `null` and **never** fails (or bills differently) the store analysis. Counts are `null` rather than partial when a catalog exceeds the caps.
+   - Controlled by `checkCatalog` (Shopify stores only).
+6. **Contact, Legal & Social Discovery (Max 4 Pages / Store)**
    - Automatically inspects up to 3 high-signal same-domain pages (`/pages/contact`, `/policies/contact-information`, `/policies/legal-notice`, or discovered `contact` / `impressum` / `imprint` / `legal` links) to uncover merchant emails, phone numbers, and official social links (**Instagram, TikTok, Facebook, X/Twitter, LinkedIn, YouTube, Pinterest**).
-5. **Live DNS MX Verification & Provider Identification**
+7. **Live DNS MX Verification & Provider Identification**
    - Filters asset false positives (`.png`, `.webp`), Sentry/telemetry hashes, placeholders (`@example.com`), `noreply@`, and disposable domains.
    - Tags role-based inboxes (`info@`, `support@`, `sales@`, `press@`) vs. personal addresses.
    - Runs cached live DNS `resolveMx()` lookups (3s timeout) and identifies mail providers (**Google Workspace, Microsoft 365, Mimecast, Proofpoint, Sophos, Proton, Zoho, Fastmail, Cloudflare Email Routing, Amazon WorkMail/SES**, and more).
@@ -53,7 +61,7 @@ For every store domain or URL, the Actor returns structured intelligence across 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `domains` | `string[]` (required) | `["allbirds.com", "brooklinen.com", "colourpop.com"]` | Store domains or full URLs to analyze. Duplicates are automatically removed. |
-| `checkCatalog` | `boolean` | `true` | Fetch `/products.json` and `/meta.json` on Shopify stores for catalog pricing and stock metrics. |
+| `checkCatalog` | `boolean` | `true` | Fetch `/products.json`, `/meta.json` and a bounded set of `/sitemap.xml` files on Shopify stores for catalog pricing, stock metrics and sitemap catalog velocity. |
 | `extractContacts` | `boolean` | `true` | Visit up to 3 high-signal contact/legal pages (hard cap: 4 HTML pages per store). |
 | `verifyEmailMx` | `boolean` | `true` | Verify discovered email domains and store domains via live DNS MX lookups. |
 | `maxConcurrency` | `integer` (`1–20`) | `5` | Number of stores analyzed in parallel. |
@@ -73,6 +81,16 @@ For every store domain or URL, the Actor returns structured intelligence across 
   "platform": "Shopify",
   "platformConfidence": "high",
   "isShopify": true,
+  "isShopifyPlus": false,
+  "shopifyPlusConfidence": "none",
+  "isHydrogenHeadless": false,
+  "hasShopifyMarkets": true,
+  "hasCheckoutExtensibility": true,
+  "detectedCurrencies": ["USD", "CAD", "GBP"],
+  "platformSignals": ["markets:localization-form", "markets:multi-currency", "checkout:web-pixels-manager", "checkout:checkout-api-token"],
+  "sitemapProductCount": 412,
+  "sitemapCollectionCount": 38,
+  "newestCollectionAt": "2026-12-04T17:21:09.000Z",
   "myshopifyDomain": "weareallbirds.myshopify.com",
   "shopName": "Allbirds",
   "themeName": "[DNAM Theme July 2026]",
@@ -141,6 +159,8 @@ For every store domain or URL, the Actor returns structured intelligence across 
 }
 ```
 
+Dataset views (also linked from the Output tab and usable as `?view=` on the dataset API): **`overview`**, **`contacts`**, **`tech_stack`**.
+
 ### Output Field Summary
 
 | Column | Description |
@@ -148,6 +168,8 @@ For every store domain or URL, the Actor returns structured intelligence across 
 | `platform` / `themeName` | Detected e-commerce engine and active Shopify theme |
 | `apps` / `pixels` / `payments` | Installed apps, ad/attribution pixels, and payment/BNPL gateways |
 | `productSampleCount` / `priceAvg` / `inStockRatio` | Catalog breadth, average SKU price, and live inventory availability |
+| `sitemapProductCount` / `sitemapCollectionCount` / `newestCollectionAt` | Full-catalog size from sitemaps and freshness of the newest collection (`null` if unavailable) |
+| `isShopifyPlus` / `isHydrogenHeadless` / `hasShopifyMarkets` / `hasCheckoutExtensibility` | Shopify Plus, headless Hydrogen, Markets multi-currency and Checkout Extensibility signals (`platformSignals` lists the evidence) |
 | `primaryEmail` / `domainMxValid` / `emailProvider` | Best contact email with DNS MX validity and detected mail provider |
 | `phones` / `socials` | Extracted phone numbers and verified brand social handles |
 
@@ -161,6 +183,7 @@ This Actor uses transparent **Apify Pay-per-Event (PPE)** billing — no monthly
 | --- | --- | --- |
 | `store-analyzed` | **$0.003 per store** (`$3.00 / 1,000 stores`) | Charged **only** after a store is successfully fetched and analyzed (`status: "ok"`). |
 
+- **Sitemap, Plus/Hydrogen/Markets signals and 2026 app detection are included** in the same per-store price — no new events.
 - **Zero charge on failures:** Unreachable domains, DNS errors, HTTP 4xx/5xx blocks, bot challenges, empty or non-HTML pages, or invalid URLs are logged with `status: "error"` at **$0.00**.
 - **No double billing:** `https://`, `www.`, and path variants of the same store count once, and progress is persisted across platform migrations.
 - **Strict budget control:** Set `maxTotalChargeUsd` on any run; the Actor automatically monitors remaining budget (`eventChargeLimitReached`) and stops cleanly without overcharging.
@@ -179,7 +202,7 @@ Add the Apify MCP server to your MCP client configuration (Claude Desktop, Curso
 {
   "mcpServers": {
     "apify": {
-      "url": "https://mcp.apify.com/?actors=keratinous_molecule_o2d/shopify-store-xray",
+      "url": "https://mcp.apify.com/?actors=velagrid/shopify-store-xray",
       "headers": {
         "Authorization": "Bearer YOUR_APIFY_API_TOKEN"
       }
@@ -191,6 +214,7 @@ Add the Apify MCP server to your MCP client configuration (Claude Desktop, Curso
 ### Example AI Agent Prompts
 
 - *"Run Shopify & E-Com Store X-Ray on `allbirds.com`, `brooklinen.com`, and `colourpop.com`. Compare their ad pixel stacks, average product prices, and tell me which ones already use Klaviyo vs. Attentive."*
+- *"Which of these 40 DTC brands run Shopify Plus or Hydrogen, sell in 3+ currencies, and use Intelligems, Aftersell or UpCart? Rank by `sitemapProductCount`."*
 - *"Qualify these 25 DTC skincare brands: filter to Shopify stores with average price > $40, no Gorgias installed, and an MX-verified contact email."*
 
 ---
@@ -198,8 +222,10 @@ Add the Apify MCP server to your MCP client configuration (Claude Desktop, Curso
 ## Security & Reliability
 
 - **Zero-proxy lightweight architecture:** Direct HTTP/HTTPS fetching with gzip/brotli support — no headless Chrome bloat.
-- **Hardened SSRF protection:** Validates URL schemes (`http`/`https` only), resolves and verifies all DNS A/AAAA records against private, loopback, link-local, CGNAT, multicast, and cloud metadata IPv4/IPv6 ranges before every request and across every redirect hop (max 5 redirects), pins sockets to verified IPs, and caps response bodies at 2 MB.
+- **Hardened SSRF protection:** Validates URL schemes (`http`/`https` only), resolves and verifies all DNS A/AAAA records against private, loopback, link-local, CGNAT, multicast, and cloud metadata IPv4/IPv6 ranges before every request and across every redirect hop (max 5 redirects), pins sockets to verified IPs, and caps response bodies at 2 MB (sitemap probes use tighter 1 MB / 3 MB caps, same-host validation and a hard child-sitemap limit).
 
 ---
 
-Built and maintained by **VelaGrid Labs**.
+Source code & issues: [github.com/velagridlabs/shopify-store-xray](https://github.com/velagridlabs/shopify-store-xray)
+
+Built and maintained by **VelaGrid Labs** — Apify Store: [apify.com/velagrid/shopify-store-xray](https://apify.com/velagrid/shopify-store-xray).

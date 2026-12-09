@@ -376,10 +376,18 @@ describe('Email Extraction, Filtering & MX Verification (src/email_mx.js)', () =
         assert.equal(nxdomain.mxValid, false);
         assert.equal(nxdomain.mxStatus, 'invalid');
 
-        const timedOut = await verifyDomainMx('slow.example', {
-            timeoutMs: 30,
-            resolveMxFn: () => new Promise(() => {}),
-        });
+        // verifyDomainMx unrefs its timeout timer; hold the loop open so Node 22's test runner
+        // does not cancel the test while the never-resolving resolver is pending.
+        const keepAlive = setInterval(() => {}, 20);
+        let timedOut;
+        try {
+            timedOut = await verifyDomainMx('slow.example', {
+                timeoutMs: 30,
+                resolveMxFn: () => new Promise(() => {}),
+            });
+        } finally {
+            clearInterval(keepAlive);
+        }
         assert.equal(timedOut.mxValid, null);
         assert.equal(timedOut.mxStatus, 'timeout');
     });

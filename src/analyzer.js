@@ -1,6 +1,7 @@
 import * as cheerio from 'cheerio';
 import { safeFetch, validateUrlSyntax, SSRFError } from './ssrf.js';
-import { detectTechnologies, extractShopifyMetadata } from './signatures.js';
+import { detectTechnologies, detectShopifySignals, extractShopifyMetadata } from './signatures.js';
+import { fetchSitemapVelocity } from './sitemap.js';
 import {
     extractEmails,
     getRegistrableDomain,
@@ -559,6 +560,12 @@ function createErrorResult({ rawDomain, domain, url, err, httpStatus = null, sta
         platformConfidence: null,
         isShopify: false,
         isShopifyPlus: false,
+        shopifyPlusConfidence: 'none',
+        isHydrogenHeadless: false,
+        hasShopifyMarkets: false,
+        hasCheckoutExtensibility: false,
+        detectedCurrencies: [],
+        platformSignals: [],
         myshopifyDomain: null,
         shopName: null,
         themeName: null,
@@ -586,8 +593,14 @@ function createErrorResult({ rawDomain, domain, url, err, httpStatus = null, sta
             topVendors: [],
             topProductTypes: [],
             latestProductUpdatedAt: null,
+            sitemapProductCount: null,
+            sitemapCollectionCount: null,
+            newestCollectionAt: null,
         },
         productSampleCount: null,
+        sitemapProductCount: null,
+        sitemapCollectionCount: null,
+        newestCollectionAt: null,
         priceMin: null,
         priceAvg: null,
         priceMax: null,
@@ -795,6 +808,9 @@ async function runAnalysis(rawDomain, options, startedAt) {
         topVendors: [],
         topProductTypes: [],
         latestProductUpdatedAt: null,
+        sitemapProductCount: null,
+        sitemapCollectionCount: null,
+        newestCollectionAt: null,
     };
 
     const shouldProbeCatalog = checkCatalog && (isShopify || platform === 'Unknown');
@@ -889,6 +905,21 @@ async function runAnalysis(rawDomain, options, startedAt) {
           })()
         : Promise.resolve();
 
+    // Step 2b: Bounded /sitemap.xml catalog velocity (Shopify only; best-effort, never fails the store)
+    const sitemapPromise = shouldProbeCatalog
+        ? (async () => {
+              if (!isShopify) await catalogPromise; // platform may be confirmed by the catalog probe
+              if (!isShopify) return;
+              const velocity = await fetchSitemapVelocity(finalOrigin, {
+                  fetchFn,
+                  timeoutMs: Math.min(requestTimeoutMs, 8000),
+              });
+              catalog.sitemapProductCount = velocity.productCount;
+              catalog.sitemapCollectionCount = velocity.collectionCount;
+              catalog.newestCollectionAt = velocity.newestCollectionAt;
+          })().catch(() => {})
+        : Promise.resolve();
+
     // Step 3: Deep Contact & Legal Pages (max 3 additional HTML pages -> hard cap 4 pages/store)
     /** @type {string[]} */
     const contactPagesChecked = [];
@@ -934,7 +965,7 @@ async function runAnalysis(rawDomain, options, startedAt) {
           })()
         : Promise.resolve();
 
-    await Promise.all([catalogPromise, contactsPromise]);
+    await Promise.all([catalogPromise, contactsPromise, sitemapPromise]);
 
     // Step 4: Live DNS MX Verification (cached per domain, 3s timeout)
     const rawEmailList = sortEmails(Array.from(emailMap.values())).slice(0, MAX_EMAILS);
@@ -981,6 +1012,23 @@ async function runAnalysis(rawDomain, options, startedAt) {
         );
     }
 
+    // Shopify Plus / Hydrogen / Markets / Checkout Extensibility (passive; Shopify stores only)
+    const shopifySignals = isShopify
+        ? detectShopifySignals(html, homeRes.headers)
+        : {
+              isShopifyPlus: false,
+              shopifyPlusConfidence: 'none',
+              isHydrogenHeadless: false,
+              hasShopifyMarkets: false,
+              hasCheckoutExtensibility: false,
+              detectedCurrencies: [],
+              platformSignals: [],
+          };
+    // Primary store currency always leads the list; a lone currency is not evidence of Markets
+    const detectedCurrencies = isShopify
+        ? Array.from(new Set([...(currency && /^[A-Z]{3}$/.test(currency) ? [currency] : []), ...shopifySignals.detectedCurrencies]))
+        : [];
+
     const emails = enrichedEmails.map((e) => e.email);
     const primaryEmailObj = enrichedEmails[0] ?? null;
     const primaryEmail = primaryEmailObj ? primaryEmailObj.email : null;
@@ -999,7 +1047,13 @@ async function runAnalysis(rawDomain, options, startedAt) {
         platform,
         platformConfidence: tech.platformConfidence,
         isShopify,
-        isShopifyPlus: tech.isShopifyPlus,
+        isShopifyPlus: shopifySignals.isShopifyPlus,
+        shopifyPlusConfidence: shopifySignals.shopifyPlusConfidence,
+        isHydrogenHeadless: shopifySignals.isHydrogenHeadless,
+        hasShopifyMarkets: shopifySignals.hasShopifyMarkets || detectedCurrencies.length >= 2,
+        hasCheckoutExtensibility: shopifySignals.hasCheckoutExtensibility,
+        detectedCurrencies,
+        platformSignals: shopifySignals.platformSignals,
         myshopifyDomain,
         shopName,
         themeName: clip(shopifyMeta.themeName, 200),
@@ -1018,6 +1072,9 @@ async function runAnalysis(rawDomain, options, startedAt) {
         appsByCategory: tech.appsByCategory,
         catalog,
         productSampleCount: catalog.productSampleCount,
+        sitemapProductCount: catalog.sitemapProductCount,
+        sitemapCollectionCount: catalog.sitemapCollectionCount,
+        newestCollectionAt: catalog.newestCollectionAt,
         priceMin: catalog.priceMin,
         priceAvg: catalog.priceAvg,
         priceMax: catalog.priceMax,

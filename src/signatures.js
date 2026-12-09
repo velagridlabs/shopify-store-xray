@@ -159,7 +159,7 @@ export const PLATFORM_SIGNATURES = [
 ];
 
 /**
- * 90+ real e-commerce apps, ad pixels, payment providers, support tools, review widgets,
+ * 100+ real e-commerce apps, ad pixels, payment providers, support tools, review widgets,
  * subscription engines, merchandising/search apps, analytics, and compliance platforms.
  *
  * Categories:
@@ -239,6 +239,12 @@ export const APP_SIGNATURES = [
         name: 'Retention.com',
         category: 'marketing',
         patterns: [/cdn\.retention\.com/i, /getemails\.com\/geq/i, /window\.geq/i],
+    },
+
+    {
+        name: 'Alia',
+        category: 'marketing',
+        patterns: [/aliapopups\.com/i, /\balia[-_]popups?\b/i],
     },
 
     // === Reviews & UGC (10) ===
@@ -392,6 +398,17 @@ export const APP_SIGNATURES = [
         patterns: [/shopify-chat/i, /ShopifyChat/i, /cdn\.shopify\.com\/extensions\/[^"'\s<>]{0,300}inbox/i],
     },
 
+    {
+        name: 'Gorgias AI',
+        category: 'support',
+        patterns: [
+            /gorgias[^"'\s<>]{0,100}ai[-_]?agent/i,
+            /ai[-_]?agent[^"'\s<>]{0,100}gorgias/i,
+            /gorgias-chat-ai/i,
+            /gorgias[-_]ai[-_](?:agent|assistant|shopping)/i,
+        ],
+    },
+
     // === Merchandising, Upsell, Search, Page Builders & Post-Purchase (14) ===
     {
         name: 'Rebuy',
@@ -469,6 +486,31 @@ export const APP_SIGNATURES = [
         patterns: [/videowise\.com\/cdn/i, /cdn\.videowise\.com/i],
     },
 
+    {
+        name: 'UpCart',
+        category: 'merchandising',
+        patterns: [
+            /\bupcart\.(?:app|io)\b/i,
+            /cdn\.shopify\.com\/extensions\/[^"'\s<>]{0,300}upcart/i,
+            /(?:id|class)=["'][^"']{0,80}\bupcart[-_](?:cart|container|drawer|sticky|slide)/i,
+        ],
+    },
+    {
+        name: 'Aftersell',
+        category: 'merchandising',
+        patterns: [
+            /cdn\.aftersell\.app/i,
+            /(?:^|[^a-z0-9.-])(?:[a-z0-9-]{1,63}\.)?aftersell\.app\b/i,
+            /window\.AfterSell\b/,
+            /cdn\.shopify\.com\/extensions\/[^"'\s<>]{0,300}aftersell/i,
+        ],
+    },
+    {
+        name: 'Shop Minis',
+        category: 'merchandising',
+        patterns: [/shop\.app\/minis/i, /@shopify\/shop-minis/i, /shopify-shop-minis/i, /\bshop-minis?-(?:sdk|embed|link)\b/i],
+    },
+
     // === Ad Pixels & Attribution (13) ===
     {
         name: 'Meta Pixel',
@@ -533,6 +575,18 @@ export const APP_SIGNATURES = [
         patterns: [/triplewhale\.com/i, /TriplePixel/i, /api\.config-security\.com\/event/i],
     },
     {
+        name: 'Triple Whale Sonar',
+        category: 'pixels_attribution',
+        isPixel: true,
+        patterns: [
+            /sonar\.triplewhale\.com/i,
+            /triplewhale[^"'\s<>]{0,100}sonar/i,
+            /sonar[^"'\s<>]{0,100}triplewhale/i,
+            /\bTripleSonar\b/,
+            /\bTriplePixel[A-Za-z]{0,20}Sonar\b/,
+        ],
+    },
+    {
         name: 'Northbeam',
         category: 'pixels_attribution',
         isPixel: true,
@@ -557,7 +611,12 @@ export const APP_SIGNATURES = [
         patterns: [/bat\.bing\.com\/bat\.js/i, /window\.uetq\s*=/i],
     },
 
-    // === Analytics, Heatmaps, A/B Testing & Edge Infrastructure (9) ===
+    // === Analytics, Heatmaps, A/B Testing & Edge Infrastructure (10) ===
+    {
+        name: 'Intelligems',
+        category: 'analytics_testing',
+        patterns: [/cdn\.intelligems\.io/i, /intelligems\.io\/esm\//i, /window\.igData\b/],
+    },
     {
         name: 'Hotjar',
         category: 'analytics_testing',
@@ -726,6 +785,183 @@ export const APP_SIGNATURES = [
 ];
 
 /**
+ * ISO-4217 codes accepted by the currency extractor (guards against 3-letter junk such as "USA").
+ */
+const KNOWN_CURRENCIES = new Set(
+    ('AED ARS AUD BGN BHD BRL CAD CHF CLP CNY COP CZK DKK DZD EGP EUR GBP GEL GHS HKD HRK HUF IDR ILS INR ISK JMD JOD JPY KES KRW KWD KZT LKR MAD MXN MYR NGN NOK NZD OMR PEN PHP PKR PLN QAR RON RSD RUB SAR SEK SGD THB TRY TWD UAH USD UYU VND XAF XOF ZAR').split(' '),
+);
+const MAX_DETECTED_CURRENCIES = 20;
+const MAX_HREFLANG_LINKS = 200;
+
+/**
+ * Passive Shopify Plus / Hydrogen / Markets / Checkout-Extensibility detection.
+ * Pure function over HTML + response headers (no extra requests). Patterns are bounded so
+ * hostile pages cannot trigger catastrophic backtracking.
+ *
+ * Honesty rules:
+ *  - `isShopifyPlus` needs >= 2 evidence points (one strong signal or two weak ones);
+ *    weak signals alone (e.g. a `/checkouts/cn/` link, which every modern Shopify checkout
+ *    uses) never set the flag. The raw evidence is always listed in `platformSignals`.
+ *  - `isHydrogenHeadless` needs a Hydrogen/Oxygen header or marker, or Remix runtime +
+ *    Storefront API token together.
+ *  - `hasShopifyMarkets` needs a localization form, a market URL prefix, an explicit
+ *    non-1.0 currency rate, >= 2 distinct hreflang locales, or >= 2 detected currencies.
+ *  - `hasCheckoutExtensibility` needs an explicit extensibility marker or the modern
+ *    web-pixels-manager + checkout-api-token pair.
+ *
+ * @param {string} html
+ * @param {Record<string, string | string[] | undefined>} [rawHeaders]
+ * @returns {{
+ *   isShopifyPlus: boolean,
+ *   shopifyPlusConfidence: 'none' | 'low' | 'medium' | 'high',
+ *   isHydrogenHeadless: boolean,
+ *   hasShopifyMarkets: boolean,
+ *   hasCheckoutExtensibility: boolean,
+ *   detectedCurrencies: string[],
+ *   platformSignals: string[],
+ * }}
+ */
+export function detectShopifySignals(html, rawHeaders = {}) {
+    const safeHtml = typeof html === 'string' ? html : '';
+    const headers = normalizeHeaders(rawHeaders);
+    /** @type {string[]} */
+    const signals = [];
+    const note = (label) => {
+        if (!signals.includes(label)) signals.push(label);
+    };
+
+    // --- Shopify Plus -------------------------------------------------------------------
+    let plusScore = 0;
+    if (/(?<![a-z0-9])shopify[_-]plus(?![a-z0-9])/i.test(safeHtml)) {
+        plusScore += 2;
+        note('plus:shopify-plus-marker');
+    }
+    if (/\/account\/login\/multipass\b/i.test(safeHtml) || /(?<![a-z0-9])multipass_token(?![a-z0-9])/i.test(safeHtml)) {
+        plusScore += 2;
+        note('plus:multipass-login');
+    }
+    if (/Shopify\.Checkout\b/.test(safeHtml)) {
+        plusScore += 1;
+        note('plus:shopify-checkout-object');
+    }
+    if (/\/checkouts\/cn\/[A-Za-z0-9]/.test(safeHtml)) {
+        plusScore += 1;
+        note('plus:checkouts-cn-link');
+    }
+    if (/checkout\.shopifycs\.com/i.test(safeHtml)) {
+        plusScore += 1;
+        note('plus:checkout-shopifycs');
+    }
+    if (/(?<![a-z0-9])b2b[-_](?:company|location|catalog|price-list|login|wholesale)(?![a-z0-9])/i.test(safeHtml)) {
+        plusScore += 1;
+        note('plus:b2b-wholesale');
+    }
+    const isShopifyPlus = plusScore >= 2;
+    const shopifyPlusConfidence = plusScore >= 3 ? 'high' : plusScore === 2 ? 'medium' : plusScore === 1 ? 'low' : 'none';
+
+    // --- Hydrogen / Oxygen headless -----------------------------------------------------
+    let hydrogenStrong = false;
+    if (/hydrogen/i.test(headers['powered-by'] || '') || /hydrogen/i.test(headers['x-powered-by'] || '')) {
+        hydrogenStrong = true;
+        note('hydrogen:powered-by-header');
+    }
+    if (Object.keys(headers).some((h) => h.startsWith('oxygen-') || h === 'x-shopify-oxygen' || h.startsWith('x-oxygen-'))) {
+        hydrogenStrong = true;
+        note('hydrogen:oxygen-header');
+    }
+    if (
+        /<meta[^<>]{1,300}name=["']generator["'][^<>]{1,300}Hydrogen/i.test(safeHtml) ||
+        /cdn\.shopify\.com\/oxygen\//i.test(safeHtml) ||
+        /@shopify\/hydrogen/i.test(safeHtml)
+    ) {
+        hydrogenStrong = true;
+        note('hydrogen:html-marker');
+    }
+    const hasRemix = /window\.__remixContext\b|__remixManifest\b|window\.__reactRouterContext\b/.test(safeHtml);
+    const hasStorefrontApi =
+        /\/api\/(?:20\d{2}-\d{2}|unstable)\/graphql\.json/i.test(safeHtml) ||
+        /X-Shopify-Storefront-Access-Token/i.test(safeHtml) ||
+        /(?:publicStorefrontToken|storefrontAccessToken|PUBLIC_STOREFRONT_API_TOKEN)/.test(safeHtml);
+    if (hasRemix) note('hydrogen:remix-runtime');
+    if (hasStorefrontApi) note('hydrogen:storefront-api');
+    const isHydrogenHeadless = hydrogenStrong || (hasRemix && hasStorefrontApi);
+
+    // --- Checkout Extensibility ---------------------------------------------------------
+    const extensibilityMarker =
+        /checkout[-_]extensibility|checkout[-_]ui[-_]extensions?|@shopify\/checkout-ui-extensions/i.test(safeHtml);
+    const hasWebPixels = /web-pixels-manager|webPixelsManager/.test(safeHtml);
+    const hasCheckoutApiToken = /shopify-checkout-api-token|shopify-checkout-api/i.test(safeHtml);
+    if (extensibilityMarker) note('checkout:extensibility-marker');
+    if (hasWebPixels) note('checkout:web-pixels-manager');
+    if (hasCheckoutApiToken) note('checkout:checkout-api-token');
+    const hasCheckoutExtensibility = extensibilityMarker || (hasWebPixels && hasCheckoutApiToken);
+
+    // --- Markets / multi-currency -------------------------------------------------------
+    /** @type {Set<string>} */
+    const currencies = new Set();
+    const addCurrency = (code) => {
+        const upper = String(code || '').toUpperCase();
+        if (KNOWN_CURRENCIES.has(upper) && currencies.size < MAX_DETECTED_CURRENCIES) currencies.add(upper);
+    };
+
+    const active = /Shopify\.currency\s*=\s*\{[^{}]{0,200}?["']?active["']?\s*:\s*["']([A-Z]{3})["']/.exec(safeHtml);
+    if (active) addCurrency(active[1]);
+
+    let marketsEvidence = false;
+    const rate = /Shopify\.currency\s*=\s*\{[^{}]{0,200}?["']?rate["']?\s*:\s*["']?(\d{1,6}(?:\.\d{1,8})?)["']?/.exec(safeHtml);
+    if (rate && Math.abs(Number(rate[1]) - 1) > 1e-9) {
+        marketsEvidence = true;
+        note('markets:currency-rate');
+    }
+
+    const localizationForm = /<form[^<>]{0,400}action=["'](?:https?:\/\/[^"'\s<>]{1,200})?\/localization["']/i.exec(safeHtml);
+    if (localizationForm) {
+        marketsEvidence = true;
+        note('markets:localization-form');
+        const block = safeHtml.slice(localizationForm.index, localizationForm.index + 30_000);
+        for (const m of block.matchAll(/\(([A-Z]{3})\s{0,3}[^\s()<>]{0,4}\)/g)) addCurrency(m[1]);
+        for (const m of block.matchAll(/data-currency(?:-code)?=["']([A-Za-z]{3})["']/g)) addCurrency(m[1]);
+    }
+
+    for (const m of safeHtml.matchAll(/data-currency(?:-code)?=["']([A-Z]{3})["']/g)) {
+        addCurrency(m[1]);
+        if (currencies.size >= MAX_DETECTED_CURRENCIES) break;
+    }
+    const ogCurrency = /<meta[^<>]{1,200}(?:og|product):price:currency["'][^<>]{1,200}content=["']([A-Z]{3})["']/i.exec(safeHtml);
+    if (ogCurrency) addCurrency(ogCurrency[1]);
+
+    if (/Shopify\.routes\.root\s*=\s*["']\/[a-z]{2}(?:-[a-z]{2})?\/["']/i.test(safeHtml)) {
+        marketsEvidence = true;
+        note('markets:locale-url-prefix');
+    }
+
+    const hreflangs = new Set();
+    let hreflangSeen = 0;
+    for (const m of safeHtml.matchAll(/<link[^<>]{0,300}\bhreflang=["']([A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})?|x-default)["']/gi)) {
+        hreflangSeen += 1;
+        if (hreflangSeen > MAX_HREFLANG_LINKS) break;
+        if (m[1].toLowerCase() !== 'x-default') hreflangs.add(m[1].toLowerCase());
+    }
+    if (hreflangs.size >= 2) {
+        marketsEvidence = true;
+        note('markets:hreflang');
+    }
+
+    if (currencies.size >= 2) note('markets:multi-currency');
+    const hasShopifyMarkets = marketsEvidence || currencies.size >= 2;
+
+    return {
+        isShopifyPlus,
+        shopifyPlusConfidence,
+        isHydrogenHeadless,
+        hasShopifyMarkets,
+        hasCheckoutExtensibility,
+        detectedCurrencies: Array.from(currencies).sort(),
+        platformSignals: signals,
+    };
+}
+
+/**
  * Detect e-commerce platform and all installed apps, ad pixels, and payment methods.
  *
  * @param {string} html
@@ -788,11 +1024,7 @@ export function detectTechnologies(html, rawHeaders = {}) {
         bestScore >= 12 ? 'high' : bestScore >= 6 ? 'medium' : 'low';
 
     const isShopify = bestPlatform === 'Shopify';
-    const isShopifyPlus =
-        isShopify &&
-        (/Shopify\.Checkout\b/i.test(safeHtml) ||
-            /checkout\.shopifycs\.com/i.test(safeHtml) ||
-            /shopify_plus/i.test(safeHtml));
+    const isShopifyPlus = isShopify && detectShopifySignals(safeHtml, rawHeaders).isShopifyPlus;
 
     // 2. Apps, Pixels & Payments detection
     /** @type {string[]} */

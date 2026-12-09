@@ -3,34 +3,219 @@
   "fields": {
     "type": "object",
     "properties": {
-      "domain": { "type": "string" },
-      "url": { "type": "string" },
-      "status": { "type": "string" },
-      "platform": { "type": ["string", "null"] },
-      "themeName": { "type": ["string", "null"] },
-      "currency": { "type": ["string", "null"] },
-      "appCount": { "type": "integer" },
-      "apps": { "type": "array", "items": { "type": "string" } },
-      "pixels": { "type": "array", "items": { "type": "string" } },
-      "payments": { "type": "array", "items": { "type": "string" } },
-      "productSampleCount": { "type": ["integer", "null"] },
-      "priceMin": { "type": ["number", "null"] },
-      "priceAvg": { "type": ["number", "null"] },
-      "priceMax": { "type": ["number", "null"] },
-      "inStockRatio": { "type": ["number", "null"] },
-      "primaryEmail": { "type": ["string", "null"] },
-      "emails": { "type": "array", "items": { "type": "string" } },
-      "domainMxValid": { "type": ["boolean", "null"] },
-      "emailProvider": { "type": ["string", "null"] },
-      "phones": { "type": "array", "items": { "type": "string" } },
-      "socials": { "type": "object" },
-      "error": { "type": ["string", "null"] }
+      "domain": {
+        "type": "string"
+      },
+      "url": {
+        "type": "string"
+      },
+      "status": {
+        "type": "string"
+      },
+      "platform": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "platformConfidence": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "themeName": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "currency": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "appCount": {
+        "type": "integer"
+      },
+      "apps": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "pixels": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "payments": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "productSampleCount": {
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "priceMin": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "priceAvg": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "priceMax": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "inStockRatio": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "primaryEmail": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "emails": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "domainMxValid": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
+      "emailProvider": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "phones": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "socials": {
+        "type": "object"
+      },
+      "error": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "inputDomain": {
+        "type": "string"
+      },
+      "errorCode": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "isShopify": {
+        "type": "boolean"
+      },
+      "isShopifyPlus": {
+        "type": "boolean"
+      },
+      "shopifyPlusConfidence": {
+        "type": "string",
+        "enum": [
+          "none",
+          "low",
+          "medium",
+          "high"
+        ]
+      },
+      "isHydrogenHeadless": {
+        "type": "boolean"
+      },
+      "hasShopifyMarkets": {
+        "type": "boolean"
+      },
+      "hasCheckoutExtensibility": {
+        "type": "boolean"
+      },
+      "detectedCurrencies": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "platformSignals": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "sitemapProductCount": {
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "sitemapCollectionCount": {
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "newestCollectionAt": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "appsByCategory": {
+        "type": "object"
+      },
+      "catalog": {
+        "type": "object"
+      },
+      "shopName": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "myshopifyDomain": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "analyzedAt": {
+        "type": "string"
+      }
     }
   },
   "views": {
     "overview": {
       "title": "Store X-Ray Overview",
-      "description": "High-signal overview of analyzed e-commerce stores: platform, theme, installed apps, catalog pricing, and MX-verified contact details.",
+      "description": "High-signal overview: platform, Shopify Plus / Hydrogen / Markets signals, catalog velocity, tech stack size and the best contact email.",
       "transformation": {
         "fields": [
           "domain",
@@ -38,18 +223,21 @@
           "status",
           "platform",
           "themeName",
+          "isShopifyPlus",
+          "isHydrogenHeadless",
+          "hasShopifyMarkets",
+          "hasCheckoutExtensibility",
           "currency",
+          "detectedCurrencies",
           "appCount",
-          "apps",
-          "pixels",
-          "payments",
+          "sitemapProductCount",
+          "sitemapCollectionCount",
+          "newestCollectionAt",
           "productSampleCount",
           "priceAvg",
           "inStockRatio",
           "primaryEmail",
           "domainMxValid",
-          "emailProvider",
-          "phones",
           "error"
         ]
       },
@@ -76,25 +264,45 @@
             "label": "Shopify Theme",
             "format": "text"
           },
+          "isShopifyPlus": {
+            "label": "Shopify Plus",
+            "format": "boolean"
+          },
+          "isHydrogenHeadless": {
+            "label": "Hydrogen Headless",
+            "format": "boolean"
+          },
+          "hasShopifyMarkets": {
+            "label": "Shopify Markets",
+            "format": "boolean"
+          },
+          "hasCheckoutExtensibility": {
+            "label": "Checkout Extensibility",
+            "format": "boolean"
+          },
           "currency": {
             "label": "Currency",
             "format": "text"
+          },
+          "detectedCurrencies": {
+            "label": "Currencies",
+            "format": "array"
           },
           "appCount": {
             "label": "Apps",
             "format": "number"
           },
-          "apps": {
-            "label": "Detected Tech Stack",
-            "format": "array"
+          "sitemapProductCount": {
+            "label": "Products (Sitemap)",
+            "format": "number"
           },
-          "pixels": {
-            "label": "Ad Pixels",
-            "format": "array"
+          "sitemapCollectionCount": {
+            "label": "Collections (Sitemap)",
+            "format": "number"
           },
-          "payments": {
-            "label": "Payments",
-            "format": "array"
+          "newestCollectionAt": {
+            "label": "Newest Collection",
+            "format": "date"
           },
           "productSampleCount": {
             "label": "Products (Sample)",
@@ -116,6 +324,62 @@
             "label": "MX Valid",
             "format": "boolean"
           },
+          "error": {
+            "label": "Error",
+            "format": "text"
+          }
+        }
+      }
+    },
+    "contacts": {
+      "title": "Contacts & Socials",
+      "description": "MX-verified contact emails, phones and brand social profiles per store.",
+      "transformation": {
+        "fields": [
+          "domain",
+          "url",
+          "status",
+          "shopName",
+          "primaryEmail",
+          "emails",
+          "domainMxValid",
+          "emailProvider",
+          "phones",
+          "socials",
+          "error"
+        ]
+      },
+      "display": {
+        "component": "table",
+        "properties": {
+          "domain": {
+            "label": "Domain",
+            "format": "text"
+          },
+          "url": {
+            "label": "Store URL",
+            "format": "link"
+          },
+          "status": {
+            "label": "Status",
+            "format": "text"
+          },
+          "shopName": {
+            "label": "Shop Name",
+            "format": "text"
+          },
+          "primaryEmail": {
+            "label": "Primary Email",
+            "format": "text"
+          },
+          "emails": {
+            "label": "All Emails",
+            "format": "array"
+          },
+          "domainMxValid": {
+            "label": "MX Valid",
+            "format": "boolean"
+          },
           "emailProvider": {
             "label": "Email Provider",
             "format": "text"
@@ -124,9 +388,111 @@
             "label": "Phones",
             "format": "array"
           },
+          "socials": {
+            "label": "Social Profiles",
+            "format": "object"
+          },
           "error": {
             "label": "Error",
             "format": "text"
+          }
+        }
+      }
+    },
+    "tech_stack": {
+      "title": "Tech Stack & Platform Signals",
+      "description": "Detected platform, Shopify Plus / Hydrogen / Markets / Checkout Extensibility signals, apps (incl. 2026 apps), pixels and payments.",
+      "transformation": {
+        "fields": [
+          "domain",
+          "status",
+          "platform",
+          "platformConfidence",
+          "themeName",
+          "isShopifyPlus",
+          "shopifyPlusConfidence",
+          "isHydrogenHeadless",
+          "hasShopifyMarkets",
+          "hasCheckoutExtensibility",
+          "detectedCurrencies",
+          "platformSignals",
+          "appCount",
+          "apps",
+          "pixels",
+          "payments",
+          "appsByCategory"
+        ]
+      },
+      "display": {
+        "component": "table",
+        "properties": {
+          "domain": {
+            "label": "Domain",
+            "format": "text"
+          },
+          "status": {
+            "label": "Status",
+            "format": "text"
+          },
+          "platform": {
+            "label": "Platform",
+            "format": "text"
+          },
+          "platformConfidence": {
+            "label": "Platform Confidence",
+            "format": "text"
+          },
+          "themeName": {
+            "label": "Shopify Theme",
+            "format": "text"
+          },
+          "isShopifyPlus": {
+            "label": "Shopify Plus",
+            "format": "boolean"
+          },
+          "shopifyPlusConfidence": {
+            "label": "Plus Confidence",
+            "format": "text"
+          },
+          "isHydrogenHeadless": {
+            "label": "Hydrogen Headless",
+            "format": "boolean"
+          },
+          "hasShopifyMarkets": {
+            "label": "Shopify Markets",
+            "format": "boolean"
+          },
+          "hasCheckoutExtensibility": {
+            "label": "Checkout Extensibility",
+            "format": "boolean"
+          },
+          "detectedCurrencies": {
+            "label": "Currencies",
+            "format": "array"
+          },
+          "platformSignals": {
+            "label": "Platform Signals",
+            "format": "array"
+          },
+          "appCount": {
+            "label": "Apps",
+            "format": "number"
+          },
+          "apps": {
+            "label": "Detected Apps",
+            "format": "array"
+          },
+          "pixels": {
+            "label": "Ad Pixels",
+            "format": "array"
+          },
+          "payments": {
+            "label": "Payments",
+            "format": "array"
+          },
+          "appsByCategory": {
+            "label": "Apps by Category",
+            "format": "object"
           }
         }
       }

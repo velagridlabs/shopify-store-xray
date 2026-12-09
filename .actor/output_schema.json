@@ -2,13 +2,31 @@
   "$schema": "https://apify.com/schemas/v1/output.ide.json",
   "actorOutputSchemaVersion": 1,
   "title": "Shopify & E-Com Store X-Ray Output",
-  "description": "Structured per-store intelligence records in the default dataset and a run summary in the default key-value store.",
+  "description": "Structured per-store intelligence records in the default dataset (with MCP-ready overview, contacts and tech_stack views) and a run summary in the default key-value store.",
   "properties": {
     "results": {
       "type": "string",
-      "title": "Store X-Ray Results",
-      "description": "Analyzed e-commerce store records (platform, Shopify theme, detected apps, ad pixels, payment methods, catalog pricing, social profiles, and DNS MX-verified contact emails) stored in the default dataset.",
+      "title": "Store X-Ray Results (all fields)",
+      "description": "Full analyzed store records: platform, Shopify Plus / Hydrogen / Markets signals, sitemap catalog velocity, apps, pixels, payments, catalog pricing, socials and MX-verified contact emails.",
       "template": "{{links.apiDefaultDatasetUrl}}/items"
+    },
+    "overview": {
+      "type": "string",
+      "title": "Overview View",
+      "description": "Platform, Plus/Hydrogen/Markets flags, sitemap catalog velocity, pricing and primary contact.",
+      "template": "{{links.apiDefaultDatasetUrl}}/items?view=overview"
+    },
+    "contacts": {
+      "type": "string",
+      "title": "Contacts View",
+      "description": "MX-verified emails, phones and social profiles per store.",
+      "template": "{{links.apiDefaultDatasetUrl}}/items?view=contacts"
+    },
+    "techStack": {
+      "type": "string",
+      "title": "Tech Stack View",
+      "description": "Apps (including 2026 signatures), pixels, payments and Shopify platform signals.",
+      "template": "{{links.apiDefaultDatasetUrl}}/items?view=tech_stack"
     },
     "summary": {
       "type": "string",

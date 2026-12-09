@@ -19,7 +19,7 @@
     "checkCatalog": {
       "title": "Analyze Product Catalog & Pricing",
       "type": "boolean",
-      "description": "Fetch /products.json and /meta.json on Shopify stores to compute sample catalog size, min/avg/max pricing, currency, in-stock ratio, top vendors, top product types, and latest product update timestamp.",
+      "description": "Fetch /products.json, /meta.json and a bounded set of /sitemap.xml files on Shopify stores to compute sample catalog size, sitemap product/collection counts, newest collection date, min/avg/max pricing, currency, in-stock ratio, top vendors, top product types, and latest product update timestamp.",
       "default": true
     },
     "extractContacts": {
