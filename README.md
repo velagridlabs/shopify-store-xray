@@ -1,5 +1,7 @@
 # Shopify & E-Com Store X-Ray — Apps, Theme, Catalog & Verified Emails
 
+> **Public Beta:** Verify critical outputs independently while active hardening is underway.
+
 **High-throughput, zero-maintenance e-commerce store intelligence for sales, RevOps, and AI agents — by [VelaGrid Labs](https://velagridlabs.com).**
 
 Turn any list of e-commerce domains into enriched B2B lead & competitive intelligence records in seconds — **flat predictable per-store pricing ($3.00 / 1,000 stores)**, 113+ maintained app/pixel signatures, Shopify Plus/Hydrogen/Markets detection, sitemap catalog velocity, and **live DNS MX email verification** built in. Connect in 30 seconds via scheduled runs, webhooks, n8n/Make, or MCP without maintaining parsers or proxy infrastructure yourself.
