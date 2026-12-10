@@ -12,5 +12,7 @@
   "storages": {
     "dataset": "./dataset_schema.json"
   },
+  "minMemoryMbytes": 512,
+  "defaultMemoryMbytes": 1024,
   "dockerfile": "../Dockerfile"
 }

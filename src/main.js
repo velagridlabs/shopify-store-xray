@@ -1,7 +1,9 @@
 import path from 'node:path';
+import v8 from 'node:v8';
 import { pathToFileURL } from 'node:url';
 import { Actor, log } from 'apify';
 import { analyzeStore } from './analyzer.js';
+import { heapLimitMbytes, resolveConcurrency, runMemoryMbytes } from './memory.js';
 import {
     chargeIdempotencyKey,
     createRunControl,
@@ -582,7 +584,20 @@ async function main() {
     const checkCatalog = input.checkCatalog !== false;
     const extractContacts = input.extractContacts !== false;
     const verifyEmailMx = input.verifyEmailMx !== false;
-    const maxConcurrency = clampInt(input.maxConcurrency, 1, 20, 5);
+    const requestedConcurrency = clampInt(input.maxConcurrency, 1, 20, 5);
+    const memoryMbytes = runMemoryMbytes();
+    const { effective: maxConcurrency, memoryCap, clamped } = resolveConcurrency(requestedConcurrency, memoryMbytes);
+    if (clamped) {
+        log.warning(
+            `maxConcurrency ${requestedConcurrency} lowered to ${maxConcurrency}: ${memoryMbytes} MB of run memory fits ${memoryCap} stores in parallel. Give the run more memory to analyze more stores at once.`,
+        );
+    }
+    const heapLimitMb = Math.round(v8.getHeapStatistics().heap_size_limit / 1048576);
+    if (memoryMbytes && heapLimitMb > memoryMbytes) {
+        log.warning(
+            `V8 heap limit (${heapLimitMb} MB) exceeds the run memory (${memoryMbytes} MB); start the Actor with start.sh (node --max-old-space-size=${heapLimitMbytes(memoryMbytes)}) to avoid an out-of-memory kill.`,
+        );
+    }
     const requestTimeoutMs = clampInt(input.requestTimeoutMs, 3000, 30000, 12000);
 
     const chargingManager = Actor.getChargingManager();
@@ -597,6 +612,8 @@ async function main() {
         verifyEmailMx,
         maxConcurrency,
         requestTimeoutMs,
+        memoryMbytes,
+        heapLimitMb,
         payPerEventEnabled: isPpe,
     });
 

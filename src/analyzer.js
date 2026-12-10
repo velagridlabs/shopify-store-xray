@@ -15,12 +15,73 @@ const MAX_EMAILS = 50; // Bounds MX lookups and keeps dataset items far below th
 const MAX_HREF_LENGTH = 2048;
 const MAX_NESTING_DEPTH = 5000;
 
+const HEAVY_OPENER = /<(?:(script|style|svg|noscript)(?=[\s/>])|!--)/gi;
+const HEAVY_CLOSERS = {
+    script: /<\/script[\s/>]/gi,
+    style: /<\/style[\s/>]/gi,
+    svg: /<\/svg[\s/>]/gi,
+    noscript: /<\/noscript[\s/>]/gi,
+};
+const JSON_LD_TYPE = /\btype\s*=\s*["']?application\/ld\+json/i;
+
+/**
+ * Drop markup that no DOM-based extractor reads before cheerio builds a DOM from it: inline
+ * scripts (except JSON-LD), styles, inline SVG, <noscript> and comments. They are 40-85% of a
+ * typical Shopify homepage, and a cheerio DOM costs about 20-25x the HTML it is built from, so
+ * this roughly halves both the parse time and the DOM held per page. Regex-based detectors
+ * (platform, apps, pixels, theme, Shopify signals) still run on the unmodified HTML.
+ *
+ * Single forward pass (linear time): when a block has no closing tag, the rest of the document
+ * is kept unchanged rather than searched again.
+ * @param {string} html
+ * @returns {string}
+ */
+export function stripHeavyMarkup(html) {
+    if (typeof html !== 'string' || html.length === 0) return '';
+    const parts = [];
+    let pos = 0;
+    HEAVY_OPENER.lastIndex = 0;
+    let match;
+    while ((match = HEAVY_OPENER.exec(html)) !== null) {
+        const start = match.index;
+        const tag = match[1]?.toLowerCase();
+        let end;
+        if (!tag) {
+            // "<!-->" and "<!--->" already end a comment (HTML spec), hence the search from +2
+            end = html.indexOf('-->', start + 2);
+            if (end === -1) break;
+            end += 3;
+        } else {
+            const openEnd = html.indexOf('>', start);
+            if (openEnd === -1) break;
+            const closer = HEAVY_CLOSERS[tag];
+            closer.lastIndex = openEnd + 1;
+            const close = closer.exec(html);
+            if (!close) break;
+            const closeEnd = html.indexOf('>', close.index);
+            end = closeEnd === -1 ? html.length : closeEnd + 1;
+            if (tag === 'script' && JSON_LD_TYPE.test(html.slice(start, openEnd + 1))) {
+                // JSON-LD feeds contacts, socials and currency: keep it, and skip past it
+                HEAVY_OPENER.lastIndex = end;
+                continue;
+            }
+        }
+        parts.push(html.slice(pos, start), ' ');
+        pos = end;
+        HEAVY_OPENER.lastIndex = end;
+    }
+    if (pos === 0) return html;
+    parts.push(html.slice(pos));
+    return parts.join('');
+}
+
 /**
  * cheerio's HTML parser is quadratic on pathologically deep block nesting and blocks the
  * event loop for minutes, so reject such documents before parsing.
  * @param {string} html
  */
-function loadHtml(html) {
+function loadHtml(rawHtml) {
+    const html = stripHeavyMarkup(rawHtml);
     const blockTag = /<(\/?)(?:div|section|article|aside|nav|main|header|footer|ul|ol|blockquote|center|figure|form|details|dl|menu|fieldset|address)(?![a-z0-9-])/gi;
     let depth = 0;
     let match;
@@ -245,9 +306,10 @@ const TEXT_PHONE_PATTERNS = [
  *
  * @param {import('cheerio').CheerioAPI} $
  * @param {any[]} [jsonLdObjects]
+ * @param {string} [visibleText] precomputed getSpacedVisibleText($)
  * @returns {string[]}
  */
-export function extractPhones($, jsonLdObjects = []) {
+export function extractPhones($, jsonLdObjects = [], visibleText = undefined) {
     /** @type {Map<string, string>} */
     const found = new Map();
 
@@ -286,12 +348,12 @@ export function extractPhones($, jsonLdObjects = []) {
     }
 
     // 3. Formatted phone numbers in visible text (excluding script/style/svg, preserving tag boundaries)
-    const visibleText = getSpacedVisibleText($);
+    const text = visibleText ?? getSpacedVisibleText($);
 
     for (const regex of TEXT_PHONE_PATTERNS) {
         regex.lastIndex = 0;
         let match;
-        while ((match = regex.exec(visibleText)) !== null) {
+        while ((match = regex.exec(text)) !== null) {
             addPhone(match[1]);
         }
     }
@@ -545,6 +607,68 @@ function safeJsonParse(text) {
 }
 
 /**
+ * Reduce a homepage to the plain fields the row needs, in one synchronous step. The DOM and the
+ * HTML string are local to this call, so neither is retained while the store waits on its
+ * catalog, sitemap, contact-page and MX requests: at most one DOM exists per process at a time.
+ *
+ * @param {string} html
+ * @param {{ finalUrl: string, headers: Record<string, any> }} home
+ * @param {string} finalDomain
+ * @param {boolean} withContactUrls
+ */
+export function extractHomepageFields(html, home, finalDomain, withContactUrls = true) {
+    const $ = loadHtml(html);
+    const jsonLdObjects = extractJsonLdObjects($);
+    // Platform & 90+ Apps / Pixels / Payments, theme and Shopify signals run on the raw HTML
+    const tech = detectTechnologies(html, home.headers);
+    const shopifyMeta = extractShopifyMetadata(html);
+    const visibleText = getSpacedVisibleText($);
+    return {
+        title: clip($('title').first().text(), 500),
+        metaDescription: clip(
+            $('meta[name="description"]').attr('content') ||
+                $('meta[property="og:description"]').attr('content'),
+            1000,
+        ),
+        language: clip(
+            $('html').attr('lang') || $('meta[property="og:locale"]').attr('content'),
+            35,
+        ),
+        tech,
+        shopifyMeta,
+        // Used only when the store turns out to be Shopify (possibly after the catalog probe)
+        shopifySignals: detectShopifySignals(html, home.headers),
+        fallbackCurrency: shopifyMeta.currency ? null : extractFallbackCurrency($, jsonLdObjects),
+        ogSiteName: clip($('meta[property="og:site_name"]').attr('content'), 200),
+        socials: extractSocialLinks($, jsonLdObjects),
+        phones: extractPhones($, jsonLdObjects, visibleText),
+        emails: extractEmails(html, $, finalDomain, visibleText),
+        contactUrls: withContactUrls ? discoverContactUrls($, home.finalUrl, tech.isShopify) : [],
+    };
+}
+
+/**
+ * Reduce a secondary contact/legal page to emails, phones and socials (best-effort: a hostile
+ * page yields empty fields instead of failing the store).
+ * @param {string} html
+ * @param {string} finalDomain
+ */
+function extractContactPageFields(html, finalDomain) {
+    try {
+        const $page = loadHtml(html);
+        const pageLd = extractJsonLdObjects($page);
+        const visibleText = getSpacedVisibleText($page);
+        return {
+            emails: extractEmails(html, $page, finalDomain, visibleText),
+            phones: extractPhones($page, pageLd, visibleText),
+            socials: extractSocialLinks($page, pageLd),
+        };
+    } catch {
+        return { emails: [], phones: [], socials: {} };
+    }
+}
+
+/**
  * Build the dataset row for a store that could not be analyzed (never billed).
  */
 function createErrorResult({ rawDomain, domain, url, err, httpStatus = null, startedAt }) {
@@ -732,38 +856,26 @@ async function runAnalysis(rawDomain, options, startedAt) {
     }
 
     let pagesFetched = 1;
-    const finalUrlObj = new URL(homeRes.finalUrl);
+    // Keep only the response metadata: the homepage body and its DOM are reduced to plain fields
+    // in one synchronous step and released before any further network wait (bounded memory).
+    const home = { finalUrl: homeRes.finalUrl, statusCode: homeRes.statusCode, headers: homeRes.headers };
+    const finalUrlObj = new URL(home.finalUrl);
     const finalOrigin = finalUrlObj.origin;
     const finalDomain = finalUrlObj.hostname.replace(/^www\./i, '').toLowerCase();
-    const html = homeRes.body || '';
-    const $ = loadHtml(html);
-    const jsonLdObjects = extractJsonLdObjects($);
+    const page = extractHomepageFields(homeRes.body || '', home, finalDomain, extractContacts);
+    homeRes = null;
 
-    // Core page metadata
-    const title = clip($('title').first().text(), 500);
-    const metaDescription = clip(
-        $('meta[name="description"]').attr('content') ||
-            $('meta[property="og:description"]').attr('content'),
-        1000,
-    );
-    const language = clip(
-        $('html').attr('lang') || $('meta[property="og:locale"]').attr('content'),
-        35,
-    );
-
-    // Platform & 90+ Apps / Pixels / Payments
-    const tech = detectTechnologies(html, homeRes.headers);
-    const shopifyMeta = extractShopifyMetadata(html);
+    const { title, metaDescription, language, tech, shopifyMeta } = page;
 
     let platform = tech.platform;
     let isShopify = tech.isShopify;
-    let currency = shopifyMeta.currency || extractFallbackCurrency($, jsonLdObjects);
+    let currency = shopifyMeta.currency || page.fallbackCurrency;
     let country = shopifyMeta.country;
     let myshopifyDomain = shopifyMeta.myshopifyDomain;
-    let shopName = clip($('meta[property="og:site_name"]').attr('content'), 200);
+    let shopName = page.ogSiteName;
 
     // Contacts, socials, phones from homepage
-    const socials = extractSocialLinks($, jsonLdObjects);
+    const socials = page.socials;
     /** @type {Set<string>} */
     const phoneDigitsSeen = new Set();
     /** @type {string[]} */
@@ -778,7 +890,7 @@ async function runAnalysis(rawDomain, options, startedAt) {
             }
         }
     };
-    mergePhones(extractPhones($, jsonLdObjects));
+    mergePhones(page.phones);
 
     /** @type {Map<string, { email: string, domain: string, isRole: boolean, matchesStoreDomain: boolean, source: 'mailto' | 'text' }>} */
     const emailMap = new Map();
@@ -792,7 +904,7 @@ async function runAnalysis(rawDomain, options, startedAt) {
             }
         }
     };
-    mergeEmails(extractEmails(html, $, finalDomain));
+    mergeEmails(page.emails);
 
     // Step 2: Shopify Catalog (/products.json?limit=250 + /meta.json)
     const catalog = {
@@ -925,41 +1037,31 @@ async function runAnalysis(rawDomain, options, startedAt) {
     const contactPagesChecked = [];
     const contactsPromise = extractContacts
         ? (async () => {
-              const contactUrls = discoverContactUrls($, homeRes.finalUrl, isShopify);
               const results = await Promise.all(
-                  contactUrls.map(async (pageUrl) => {
+                  page.contactUrls.map(async (pageUrl) => {
                       pagesFetched += 1;
+                      let res;
                       try {
-                          const res = await fetchFn(pageUrl, {
+                          res = await fetchFn(pageUrl, {
                               timeoutMs: Math.min(requestTimeoutMs, 10000),
                           });
-                          if (res.statusCode === 200 && res.body && res.finalUrl !== homeRes.finalUrl) {
-                              return { url: res.finalUrl, body: res.body };
-                          }
                       } catch {
-                          // Best-effort secondary contact page fetch
+                          return null; // Best-effort secondary contact page fetch
                       }
-                      return null;
+                      if (!(res.statusCode === 200 && res.body && res.finalUrl !== home.finalUrl)) return null;
+                      // Parsed on arrival and reduced to small fields: no body or DOM outlives this tick
+                      return { url: res.finalUrl, ...extractContactPageFields(res.body, finalDomain) };
                   }),
               );
 
-              for (const page of results) {
-                  if (!page) continue;
-                  contactPagesChecked.push(page.url);
-                  // Best-effort: a hostile secondary page must not fail the whole store
-                  try {
-                      const $page = loadHtml(page.body);
-                      const pageLd = extractJsonLdObjects($page);
-
-                      mergeEmails(extractEmails(page.body, $page, finalDomain));
-                      mergePhones(extractPhones($page, pageLd));
-
-                      const pageSocials = extractSocialLinks($page, pageLd);
-                      for (const [k, v] of Object.entries(pageSocials)) {
-                          if (!socials[k]) socials[k] = v;
-                      }
-                  } catch {
-                      // Ignore unparseable contact page
+              // Merged in discovery order, so results do not depend on which page answered first
+              for (const contactPage of results) {
+                  if (!contactPage) continue;
+                  contactPagesChecked.push(contactPage.url);
+                  mergeEmails(contactPage.emails);
+                  mergePhones(contactPage.phones);
+                  for (const [k, v] of Object.entries(contactPage.socials)) {
+                      if (!socials[k]) socials[k] = v;
                   }
               }
           })()
@@ -1014,7 +1116,7 @@ async function runAnalysis(rawDomain, options, startedAt) {
 
     // Shopify Plus / Hydrogen / Markets / Checkout Extensibility (passive; Shopify stores only)
     const shopifySignals = isShopify
-        ? detectShopifySignals(html, homeRes.headers)
+        ? page.shopifySignals
         : {
               isShopifyPlus: false,
               shopifyPlusConfidence: 'none',
@@ -1039,11 +1141,11 @@ async function runAnalysis(rawDomain, options, startedAt) {
     return {
         inputDomain: String(rawDomain),
         domain: finalDomain,
-        url: homeRes.finalUrl,
+        url: home.finalUrl,
         status: 'ok',
         error: null,
         errorCode: null,
-        httpStatus: homeRes.statusCode,
+        httpStatus: home.statusCode,
         platform,
         platformConfidence: tech.platformConfidence,
         isShopify,

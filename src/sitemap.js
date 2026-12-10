@@ -23,6 +23,8 @@ export const MAX_SITEMAP_INDEX_BYTES = 1024 * 1024; // 1 MB
 export const MAX_SITEMAP_CHILD_BYTES = 3 * 1024 * 1024; // 3 MB (5,000 product URLs + images)
 export const MAX_PRODUCT_SITEMAPS = 5;
 export const MAX_COLLECTION_SITEMAPS = 3;
+// Child sitemaps in flight per store: each may be 3 MB, and parsing one yields up to 60k entries
+export const SITEMAP_CHILD_CONCURRENCY = 3;
 const MAX_ENTRIES_PER_DOCUMENT = 60_000;
 const MAX_LOC_LENGTH = 2048;
 const MAX_SITEMAP_REDIRECTS = 2;
@@ -186,6 +188,47 @@ export async function fetchSitemapVelocity(storeOrigin, { fetchFn, timeoutMs = 8
     }
 }
 
+/**
+ * Run `worker` over `items` with at most `limit` calls in flight; results keep the input order.
+ * @template T, R
+ * @param {T[]} items
+ * @param {number} limit
+ * @param {(item: T) => Promise<R>} worker
+ * @returns {Promise<R[]>}
+ */
+export async function mapWithConcurrency(items, limit, worker) {
+    const results = new Array(items.length);
+    let next = 0;
+    const lanes = Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, async () => {
+        while (next < items.length) {
+            const i = next;
+            next += 1;
+            results[i] = await worker(items[i]);
+        }
+    });
+    await Promise.all(lanes);
+    return results;
+}
+
+/**
+ * Reduce a parsed child sitemap to the numbers the metrics need, so the XML string and its
+ * entry list (which holds slices of that string) are released as soon as the child is parsed.
+ * @param {{ kind: string, entries: { loc: string, lastmod: string | null }[] } | null} doc
+ * @param {(path: string) => boolean} isWantedPath
+ * @returns {{ count: number, newest: string | null } | null} null unless the child is a urlset
+ */
+function summarizeChild(doc, isWantedPath) {
+    if (!doc || doc.kind !== 'urlset') return null;
+    let count = 0;
+    let newest = null;
+    for (const e of doc.entries) {
+        if (!isWantedPath(pathOf(e.loc))) continue;
+        count += 1;
+        newest = maxIso(newest, e.lastmod);
+    }
+    return { count, newest };
+}
+
 async function fetchXml(url, storeHost, fetchFn, timeoutMs, maxBodyBytes) {
     try {
         const res = await fetchFn(url, {
@@ -267,39 +310,28 @@ async function probe(storeOrigin, fetchFn, timeoutMs) {
     const collectionsExact =
         !collectionRejected && collectionChildren.length > 0 && collectionChildren.length <= MAX_COLLECTION_SITEMAPS;
 
-    const [productDocs, collectionDocs] = await Promise.all([
-        Promise.all(
-            productChildren
-                .slice(0, MAX_PRODUCT_SITEMAPS)
-                .map((u) => fetchXml(u, storeHost, fetchFn, timeoutMs, MAX_SITEMAP_CHILD_BYTES)),
-        ),
-        Promise.all(
-            collectionChildren
-                .slice(0, MAX_COLLECTION_SITEMAPS)
-                .map((u) => fetchXml(u, storeHost, fetchFn, timeoutMs, MAX_SITEMAP_CHILD_BYTES)),
-        ),
-    ]);
+    // Bounded fan-out, and every child is reduced to its counts right after parsing
+    const jobs = [
+        ...productChildren.slice(0, MAX_PRODUCT_SITEMAPS).map((u) => ({ u, wanted: isProductUrlPath })),
+        ...collectionChildren.slice(0, MAX_COLLECTION_SITEMAPS).map((u) => ({ u, wanted: isCollectionUrlPath })),
+    ];
+    const summaries = await mapWithConcurrency(jobs, SITEMAP_CHILD_CONCURRENCY, async ({ u, wanted }) =>
+        summarizeChild(await fetchXml(u, storeHost, fetchFn, timeoutMs, MAX_SITEMAP_CHILD_BYTES), wanted),
+    );
+    const productDocs = summaries.slice(0, Math.min(productChildren.length, MAX_PRODUCT_SITEMAPS));
+    const collectionDocs = summaries.slice(productDocs.length);
 
     // Counts are only reported when EVERY child sitemap was fetched and parsed (no partial totals)
-    if (productsExact && productDocs.every((d) => d && d.kind === 'urlset')) {
-        metrics.productCount = productDocs.reduce(
-            (sum, d) => sum + d.entries.filter((e) => isProductUrlPath(pathOf(e.loc))).length,
-            0,
-        );
+    if (productsExact && productDocs.every(Boolean)) {
+        metrics.productCount = productDocs.reduce((sum, d) => sum + d.count, 0);
     }
 
     let newest = null;
     for (const doc of collectionDocs) {
-        if (!doc || doc.kind !== 'urlset') continue;
-        for (const e of doc.entries) {
-            if (isCollectionUrlPath(pathOf(e.loc))) newest = maxIso(newest, e.lastmod);
-        }
+        if (doc) newest = maxIso(newest, doc.newest);
     }
-    if (collectionsExact && collectionDocs.every((d) => d && d.kind === 'urlset')) {
-        metrics.collectionCount = collectionDocs.reduce(
-            (sum, d) => sum + d.entries.filter((e) => isCollectionUrlPath(pathOf(e.loc))).length,
-            0,
-        );
+    if (collectionsExact && collectionDocs.every(Boolean)) {
+        metrics.collectionCount = collectionDocs.reduce((sum, d) => sum + d.count, 0);
     }
     // Collection child bodies can fail independently; fall back to the index-level lastmod
     metrics.newestCollectionAt = newest ?? collectionIndexLastmod;

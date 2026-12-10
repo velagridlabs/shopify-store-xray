@@ -18,4 +18,5 @@ COPY --chown=myuser:myuser . ./
 # (after "npm ci", which must replace the root-owned node_modules shipped in the base image)
 USER myuser
 
-CMD ["npm", "start", "--silent"]
+# start.sh caps the V8 heap to the run memory (the base image's NODE_OPTIONS sets a 30 GB heap)
+CMD ["sh", "start.sh"]

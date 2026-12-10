@@ -37,7 +37,7 @@
     "maxConcurrency": {
       "title": "Max Concurrency",
       "type": "integer",
-      "description": "Number of stores to analyze concurrently (1 to 20).",
+      "description": "Number of stores to analyze concurrently (1 to 20). Lowered automatically when the run memory cannot hold that many stores safely: (memory MB - 192) / 64, e.g. 13 at the default 1,024 MB.",
       "default": 5,
       "minimum": 1,
       "maximum": 20

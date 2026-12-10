@@ -14,7 +14,7 @@ Turn any list of e-commerce domains into enriched B2B lead & competitive intelli
 | --- | --- | --- |
 | **Pricing** | **$3.00 / 1,000 stores** (`$0.003` / store) | $5.99+ / 1,000 stores + proxy fees |
 | **Operations & Pricing** | **Zero-maintenance hosted pipeline** (flat per-store fee, no hidden add-ons) | Complex setup & variable add-ons |
-| **Throughput** | **~0.8–2.2s per store**, up to 20× concurrency | Slow run queues & frequent retries |
+| **Throughput** | **About 2 s per store** on the default 1,024 MB (225 stores in about 7 minutes), up to 20× concurrency on more memory | Slow run queues & frequent retries |
 | **Platforms Detected** | **9 platforms** (Shopify, WooCommerce, Shopware, PrestaShop, Magento, BigCommerce, Wix, Squarespace, Webflow) | Shopify-only |
 | **Tech Stack Detection** | **100+ apps, ad pixels & payment providers** incl. 2026 apps (Alia, Intelligems, UpCart, Aftersell, Gorgias AI, Triple Whale Sonar, Shop Minis) | Basic or outdated signatures |
 | **Shopify Depth** | **Plus, Hydrogen headless, Markets multi-currency & Checkout Extensibility** signals + **sitemap catalog velocity** | Platform = "Shopify" and nothing else |
@@ -66,8 +66,14 @@ For every store domain or URL, the Actor returns structured intelligence across 
 | `checkCatalog` | `boolean` | `true` | Fetch `/products.json`, `/meta.json` and a bounded set of `/sitemap.xml` files on Shopify stores for catalog pricing, stock metrics and sitemap catalog velocity. |
 | `extractContacts` | `boolean` | `true` | Visit up to 3 high-signal contact/legal pages (hard cap: 4 HTML pages per store). |
 | `verifyEmailMx` | `boolean` | `true` | Verify discovered email domains and store domains via live DNS MX lookups. |
-| `maxConcurrency` | `integer` (`1–20`) | `5` | Number of stores analyzed in parallel. |
+| `maxConcurrency` | `integer` (`1–20`) | `5` | Number of stores analyzed in parallel. Lowered automatically if the run memory cannot hold that many stores safely (13 at the default 1,024 MB). |
 | `requestTimeoutMs` | `integer` (`3000–30000`) | `12000` | Per-request HTTP timeout in milliseconds. |
+
+### Run settings
+
+- **Defaults:** 1,024 MB memory and a 60-minute timeout. They are sized for lists of 200+ stores, and the minimum allowed memory is 512 MB.
+- **Bounded memory:** each page is reduced to its fields as soon as it arrives. The Node.js heap is capped to the run memory, and concurrency is limited to what the memory can hold. In a 225-store test with every page at the 2 MB size cap, peak memory stayed at about a third of the default.
+- **Long lists:** shortly before the timeout the run stops cleanly and saves its progress. Resurrect it, or raise the timeout, to continue. Stores already billed are never charged again.
 
 ---
 

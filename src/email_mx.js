@@ -260,6 +260,7 @@ export function getSpacedVisibleText($) {
  * @param {string} html
  * @param {import('cheerio').CheerioAPI} [$]
  * @param {string} [storeDomain]
+ * @param {string} [visibleText] precomputed getSpacedVisibleText($), to walk the DOM only once per page
  * @returns {Array<{
  *   email: string,
  *   domain: string,
@@ -268,7 +269,7 @@ export function getSpacedVisibleText($) {
  *   source: 'mailto' | 'text',
  * }>}
  */
-export function extractEmails(html, $, storeDomain = '') {
+export function extractEmails(html, $, storeDomain = '', visibleText = undefined) {
     /** @type {Map<string, { email: string, domain: string, isRole: boolean, matchesStoreDomain: boolean, source: 'mailto' | 'text' }>} */
     const found = new Map();
     const storeRoot = getRegistrableDomain(storeDomain);
@@ -320,7 +321,7 @@ export function extractEmails(html, $, storeDomain = '') {
     // 2. Visible text + decoded HTML entities (with tag boundaries preserved as spaces)
     const sourcesToScan = [];
     if ($) {
-        sourcesToScan.push(getSpacedVisibleText($));
+        sourcesToScan.push(visibleText ?? getSpacedVisibleText($));
 
         // Also scan JSON-LD scripts specifically (often contain official contactPoint email)
         $('script[type="application/ld+json"]').each((_, el) => {
@@ -444,6 +445,9 @@ export function detectEmailProvider(mxExchanges) {
 
 /** @type {Map<string, Promise<MxResult>>} */
 const mxCache = new Map();
+// Shared mail domains (gmail.com, outlook.com ...) dominate the hits; the cap keeps a run over
+// tens of thousands of stores from growing the cache without bound (oldest entries go first).
+export const MX_CACHE_MAX_ENTRIES = 5000;
 
 /**
  * @typedef {Object} MxResult
@@ -459,6 +463,11 @@ const mxCache = new Map();
  */
 export function clearMxCache() {
     mxCache.clear();
+}
+
+/** Number of cached MX lookups (for tests and diagnostics). */
+export function mxCacheSize() {
+    return mxCache.size;
 }
 
 /**
@@ -480,7 +489,8 @@ export async function verifyDomainMx(rawDomain, options = {}) {
         };
     }
 
-    const useCache = options.useCache !== false && !options.resolveMxFn;
+    // Injected resolvers (tests) bypass the cache unless they opt in explicitly
+    const useCache = options.useCache ?? !options.resolveMxFn;
     if (useCache && mxCache.has(domain)) {
         return mxCache.get(domain);
     }
@@ -570,6 +580,9 @@ export async function verifyDomainMx(rawDomain, options = {}) {
     })();
 
     if (useCache) {
+        if (mxCache.size >= MX_CACHE_MAX_ENTRIES) {
+            mxCache.delete(mxCache.keys().next().value);
+        }
         mxCache.set(domain, lookupPromise);
     }
 

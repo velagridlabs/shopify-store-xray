@@ -1,0 +1,37 @@
+{
+  "name": "shopify-store-xray",
+  "title": "Shopify & E-Com Store X-Ray — Apps, Theme & Emails",
+  "description": "Zero-maintenance e-commerce store intelligence pipeline by VelaGrid Labs: detects 9 platforms, 113+ apps/pixels, Shopify themes, Plus/Hydrogen/Markets signals, sitemap catalog velocity, catalog pricing, social profiles, and DNS MX-verified contacts for workflows and MCP agents.",
+  "seoTitle": "Shopify Store X-Ray: Apps, Theme, Catalog & Verified Emails",
+  "seoDescription": "Bulk e-commerce store intelligence: platform, 113+ apps and pixels, Shopify theme, Plus/Hydrogen/Markets signals, catalog pricing and MX-verified contacts. $3/1k.",
+  "categories": ["LEAD_GENERATION", "ECOMMERCE", "MCP_SERVERS"],
+  "github_repo": "velagridlabs/shopify-store-xray",
+  "ppe_event": {
+    "store-analyzed": {
+      "eventTitle": "Store analyzed",
+      "eventDescription": "Charged once per store that is successfully fetched and analyzed (status ok), on any detected platform. Unreachable, blocked, invalid and failed stores are free.",
+      "eventPriceUsd": 0.003
+    }
+  },
+  "monetization_notes": [
+    "Remove the synthetic 'apify-default-dataset-item' event: with it enabled, free error rows would be billed.",
+    "If the price changes, update the README pricing table to match."
+  ],
+  "environment_variables": [],
+  "default_run_options": {
+    "build": "latest",
+    "memoryMbytes": 1024,
+    "timeoutSecs": 3600
+  },
+  "default_run_options_notes": [
+    "Apply with PUT /v2/acts/{actorId} (defaultRunOptions). actor.json carries the same memory as defaultMemoryMbytes, plus minMemoryMbytes 512; it has no timeout field.",
+    "Memory (T-037 replay, 225 stores, 1024 MB / 0.25 vCPU): peak RSS 186 MiB with real Shopify homepages and near-cap catalogs and sitemaps (the previous build peaked at 702 MiB on the same load and was OOM-killed at 512 MB), and 342 MiB with every page at every size cap.",
+    "Why not 512 MB: memory-safe (no OOM in any test), but its 0.125 vCPU share starves the event loop: 956 s for 225 typical stores with 2 request timeouts, and 28 of 60 timeouts when every page is at the size cap. Timeouts are free error rows. minMemoryMbytes stays 512 for small lists.",
+    "Timeout: 225 typical stores took 398 s (about 1.8 s per store) at 1024 MB, and 1,678 s when every page is at the size cap, so 3600 s fits well over 1,000 typical stores. Close to the timeout the run stops cleanly, saves RUN_STATE and OUTPUT, and a resurrect continues without charging any store twice.",
+    "Concurrency is capped by run memory: (memoryMbytes - 192) / 64 stores in parallel, so the input default of 5 fits every memory from 512 MB up. The V8 heap is capped at 60% of the run memory by start.sh."
+  ],
+  "test_input": {
+    "domains": ["allbirds.com", "this-domain-does-not-exist-velagrid.invalid"]
+  },
+  "expected_test_result": "status SUCCEEDED; one ok row for allbirds.com (platform Shopify) and one free error row for the .invalid domain; store-analyzed charged exactly once."
+}
