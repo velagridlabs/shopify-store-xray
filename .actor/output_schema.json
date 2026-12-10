@@ -31,7 +31,7 @@
     "summary": {
       "type": "string",
       "title": "Run Summary",
-      "description": "JSON summary of the Actor run (total input domains, succeeded, failed, charged events, budget status, and timing) stored in the OUTPUT key-value store record.",
+      "description": "Cumulative JSON summary of the Actor run across resurrected or migrated segments (status, processed and remaining stores, succeeded, failed, charged events, budget status, and timing) stored in the OUTPUT key-value store record.",
       "template": "{{links.apiDefaultKeyValueStoreUrl}}/records/OUTPUT"
     }
   }

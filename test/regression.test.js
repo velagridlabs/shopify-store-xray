@@ -265,7 +265,11 @@ describe('Pay-per-Event billing', () => {
         const h = harness({ failing: new Set(['s1.example', 's2.example']) });
         const totals = await h.run(domains);
         assert.equal(h.charges.length, 8);
-        assert.deepEqual(h.charges[0], { eventName: CHARGE_EVENT_NAME, count: 1 });
+        assert.equal(h.charges[0].eventName, CHARGE_EVENT_NAME);
+        assert.equal(h.charges[0].count, 1);
+        // Deterministic per-item idempotency key, distinct per store
+        assert.match(h.charges[0].idempotencyKey, /^local-store-analyzed-[0-9a-f]{32}$/);
+        assert.equal(new Set(h.charges.map((c) => c.idempotencyKey)).size, 8);
         assert.equal(totals.failed, 2);
         assert.equal(h.rows.length, 10);
     });

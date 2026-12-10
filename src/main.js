@@ -2,6 +2,13 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Actor, log } from 'apify';
 import { analyzeStore } from './analyzer.js';
+import {
+    chargeIdempotencyKey,
+    createRunControl,
+    createSerialPersister,
+    registerShutdownHandlers,
+    scheduleTimeoutGuard,
+} from './run_state.js';
 
 export const CHARGE_EVENT_NAME = 'store-analyzed';
 
@@ -85,11 +92,40 @@ export function sanitizeDomains(rawDomains) {
     return result;
 }
 
+export const STATE_KEY = 'RUN_STATE';
+export const SUMMARY_KEY = 'OUTPUT';
+
+/**
+ * Normalize a persisted RUN_STATE record (or nothing) into the cumulative ledger shape.
+ * `done[storeKey]` is one of:
+ * - `'ok'`: row delivered and charge recorded (never charged or delivered again);
+ * - `'error'`: free error row delivered;
+ * - `'delivering'`: about to push the row (on resume, the dataset tells whether it landed);
+ * - `'delivered'`: row delivered, charge not confirmed (settled on resume with the same
+ *   idempotency key, which the platform deduplicates within the run).
+ * @param {any} raw
+ */
+export function normalizeState(raw) {
+    const state = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    if (!state.done || typeof state.done !== 'object') state.done = {};
+    for (const field of ['succeeded', 'failed', 'charged', 'segments']) {
+        if (!Number.isFinite(state[field])) state[field] = 0;
+    }
+    return state;
+}
+
 /**
  * Bounded concurrent dispatcher that bills successful stores only and respects the
  * Pay-per-Event budget. Dependencies are injected so billing rules are unit-testable.
  *
- * `state` is persisted across platform migrations/restarts so no store is charged twice.
+ * Billing commit per store (write-then-charge, crash-safe):
+ *   persist `delivering` -> push row (with retries) -> charge (idempotency key) -> persist `ok`.
+ * `persist` resolves only once the state is durable, so a run killed at any point is resumed
+ * without charging or re-delivering any store it already billed:
+ * - killed before the row landed: the dataset has no row, the store is analyzed again;
+ * - killed after the row landed: `findDeliveredRows` finds it and an `ok` store is only settled
+ *   (charged with the same idempotency key, deduplicated by the platform if the charge had
+ *   already been registered), never pushed again.
  */
 export async function runBilledPipeline({
     domains,
@@ -100,95 +136,210 @@ export async function runBilledPipeline({
     analyze,
     charge,
     pushData,
+    persist = async () => {},
+    findDeliveredRows = null,
+    idempotencyKey = (key) => chargeIdempotencyKey(null, CHARGE_EVENT_NAME, key),
+    control = createRunControl(),
+    stats = {},
     logger = log,
 }) {
-    state.done ??= {};
-    state.succeeded ??= 0;
-    state.failed ??= 0;
-    state.charged ??= 0;
-
-    const pending = domains.filter((domain) => !Object.hasOwn(state.done, storeKey(domain)));
+    normalizeState(state);
 
     let nextIndex = 0;
     let inFlight = 0;
-    let skippedDueToBudget = 0;
-    let chargeLimitReached = false;
+    // Budget units promised to stores inside the billing section but not yet passed to charge()
+    let reserved = 0;
+    stats.skippedDueToBudget = 0;
+    stats.interrupted = 0;
+    stats.unexpectedErrors = 0;
+    stats.chargeLimitReached = false;
 
     const remainingBudget = () => (isPpe ? getRemainingBudget() : Infinity);
+    const limitReached = () => {
+        stats.chargeLimitReached = true;
+    };
+
+    const chargeStore = async (key, label) => {
+        let chargeResult;
+        try {
+            // Called synchronously: the SDK reserves the budget before its first await
+            const pending = charge({ eventName: CHARGE_EVENT_NAME, count: 1, idempotencyKey: idempotencyKey(key) });
+            return { chargeResult: await pending };
+        } catch (err) {
+            // The platform may have registered the charge before the client call failed. The row is
+            // already delivered; the store stays `delivered` and a resume settles it with the same key.
+            logger.warning(`Charge call for "${label}" failed (${err?.message || err}); the row is delivered and the charge will be reconciled idempotently on resume.`);
+            return { chargeResult, chargeFailed: true };
+        }
+    };
+
+    const recordCharge = async (key, chargeResult, label) => {
+        const chargedCount = chargeResult?.chargedCount ?? 0;
+        if (isPpe && chargedCount <= 0) {
+            limitReached();
+            logger.info(`Pay-per-Event budget prevented charging "${label}"; its row stays free of charge.`);
+        }
+        state.done[key] = 'ok';
+        state.charged += chargedCount;
+        await persist();
+        if (chargeResult?.eventChargeLimitReached) {
+            limitReached();
+            logger.info('Pay-per-Event charge limit (maxTotalChargeUsd) reached; stopping further analysis.');
+        }
+    };
+
+    // Resume, step 1: stores killed around their push. Only the dataset knows whether the row landed.
+    const unsure = Object.keys(state.done).filter((key) => state.done[key] === 'delivering');
+    if (unsure.length > 0) {
+        /** @type {Map<string, string>} */
+        let landed = new Map();
+        if (findDeliveredRows) {
+            try {
+                landed = await findDeliveredRows(new Set(unsure));
+            } catch (err) {
+                logger.warning(`Could not check the dataset for rows delivered before the restart (${err?.message || err}); re-analyzing those stores (charges stay idempotent).`);
+            }
+        }
+        for (const key of unsure) {
+            const rowStatus = landed.get(key);
+            if (rowStatus === 'ok') {
+                state.done[key] = 'delivered';
+                state.succeeded += 1;
+            } else if (rowStatus === 'error') {
+                state.done[key] = 'error';
+                state.failed += 1;
+            } else {
+                delete state.done[key];
+            }
+        }
+        await persist();
+    }
+
+    // Resume, step 2: settle stores whose rows were delivered but whose charge was unconfirmed
+    for (const [key, status] of Object.entries(state.done)) {
+        if (status !== 'delivered') continue;
+        if (stats.chargeLimitReached || control.hardStopped) break;
+        if (remainingBudget() <= 0) {
+            limitReached();
+            break;
+        }
+        const { chargeResult, chargeFailed } = await chargeStore(key, key);
+        if (!chargeFailed) await recordCharge(key, chargeResult, key);
+    }
+
+    const pending = domains.filter((domain) => !Object.hasOwn(state.done, storeKey(domain)));
 
     if (pending.length > 0 && remainingBudget() <= 0) {
-        chargeLimitReached = true;
+        limitReached();
         logger.warning(
             'maxTotalChargeUsd budget is already insufficient for a single "store-analyzed" event. Exiting cleanly without processing stores.',
         );
     }
 
     /**
+     * Deliver, persist, charge, persist. Runs to completion once entered, even after a stop request.
+     * @param {string} key
+     * @param {any} result
+     */
+    const commit = async (key, result) => {
+        let released = false;
+        const release = () => {
+            if (!released) {
+                released = true;
+                reserved -= 1;
+            }
+        };
+        try {
+            state.done[key] = 'delivering';
+            await persist();
+            try {
+                // A billed row must reach the dataset: retry transient platform errors
+                await pushWithRetry(pushData, result, logger);
+            } catch (err) {
+                // Delivery failed for good: nothing is charged and the store stays pending
+                delete state.done[key];
+                await persist();
+                throw err;
+            }
+
+            const chargePromise = chargeStore(key, result.domain);
+            release(); // the SDK has now taken the unit out of the remaining budget itself
+            const { chargeResult, chargeFailed } = await chargePromise;
+            state.succeeded += 1;
+            if (chargeFailed) {
+                state.done[key] = 'delivered';
+                await persist();
+            } else {
+                await recordCharge(key, chargeResult, result.domain);
+            }
+        } finally {
+            release();
+        }
+
+        logger.info(
+            `Analyzed ${result.domain} | platform=${result.platform} | apps=${result.appCount} | products=${result.productSampleCount ?? 'n/a'} | emails=${result.emails?.length ?? 0} | ${result.elapsedMs}ms`,
+        );
+    };
+
+    /**
+     * Deliver a free error row exactly once (same `delivering` marker as billed rows).
+     * @param {string} key
+     * @param {any} result
+     */
+    const commitError = async (key, result) => {
+        state.done[key] = 'delivering';
+        await persist();
+        try {
+            await pushWithRetry(pushData, result, logger);
+        } catch (err) {
+            delete state.done[key];
+            await persist();
+            throw err;
+        }
+        state.done[key] = 'error';
+        state.failed += 1;
+        await persist();
+    };
+
+    /**
      * @param {string} domain
      */
     const processDomain = async (domain) => {
+        const key = storeKey(domain);
         const result = await analyze(domain);
+
+        if (control.hardStopped) {
+            // Shutdown in progress: leave the store pending so a resume analyzes and bills it once
+            stats.interrupted += 1;
+            return;
+        }
 
         if (result.status !== 'ok') {
             // Failed stores are NEVER charged, but written to dataset for error visibility
-            await pushData(result);
-            state.done[storeKey(domain)] = 'error';
-            state.failed += 1;
+            await control.track(commitError(key, result));
             logger.warning(`Failed to analyze "${domain}": [${result.errorCode}] ${result.error}`);
             return;
         }
 
-        // Re-check budget right before charging. No await may sit between this check and
-        // charge(): the SDK reserves the budget synchronously, which makes this race-free.
-        if (chargeLimitReached || remainingBudget() <= 0) {
-            chargeLimitReached = true;
-            skippedDueToBudget += 1;
+        // Budget gate. No await may sit between this check and the reservation, and the reservation
+        // is released only when charge() has taken the unit itself, so concurrent stores can never
+        // overspend the budget even though the row is pushed before the charge.
+        if (stats.chargeLimitReached || remainingBudget() - reserved <= 0) {
+            limitReached();
+            stats.skippedDueToBudget += 1;
+            logger.info(`Skipped "${result.domain}" because the Pay-per-Event budget limit was reached.`);
             return;
         }
-
-        // Charge Pay-per-Event ONLY after successful store analysis
-        let chargeResult;
-        let chargeFailed = false;
-        try {
-            chargeResult = await charge({ eventName: CHARGE_EVENT_NAME, count: 1 });
-        } catch (err) {
-            // The platform may have registered the charge before the client call failed
-            // (e.g. an API timeout). Deliver the row anyway so a user is never billed for nothing.
-            chargeFailed = true;
-            logger.warning(`Charge call for "${result.domain}" failed (${err?.message || err}); delivering the record anyway.`);
-        }
-
-        if (!chargeFailed && isPpe && (chargeResult?.chargedCount ?? 0) <= 0) {
-            chargeLimitReached = true;
-            skippedDueToBudget += 1;
-            logger.info(`Skipped pushing "${result.domain}" because Pay-per-Event budget limit was reached.`);
-            return;
-        }
-
-        // Recorded before the push so a restart can never bill this store again
-        state.done[storeKey(domain)] = 'ok';
-        state.charged += chargeResult?.chargedCount ?? 0;
-
-        // A billed row must reach the dataset: retry transient platform errors
-        await pushWithRetry(pushData, result, logger);
-        state.succeeded += 1;
-
-        logger.info(
-            `Analyzed ${result.domain} | platform=${result.platform} | apps=${result.appCount} | products=${result.productSampleCount ?? 'n/a'} | emails=${result.emails.length} | ${result.elapsedMs}ms`,
-        );
-
-        if (chargeResult?.eventChargeLimitReached) {
-            chargeLimitReached = true;
-            logger.info('Pay-per-Event charge limit (maxTotalChargeUsd) reached; stopping further analysis.');
-        }
+        reserved += 1;
+        await control.track(commit(key, result));
     };
 
     await new Promise((resolve) => {
         const dispatchNext = () => {
-            while (!chargeLimitReached && nextIndex < pending.length && inFlight < maxConcurrency) {
+            while (!stats.chargeLimitReached && !control.stopped && nextIndex < pending.length && inFlight < maxConcurrency) {
                 const remaining = remainingBudget();
                 if (remaining <= 0) {
-                    chargeLimitReached = true;
+                    limitReached();
                     break;
                 }
                 // Do not launch more concurrent requests than remaining chargeable budget slots
@@ -200,7 +351,8 @@ export async function runBilledPipeline({
 
                 processDomain(domain)
                     .catch((err) => {
-                        state.failed += 1;
+                        // Not recorded as done: a resume retries the store (nothing was charged)
+                        stats.unexpectedErrors += 1;
                         logger.error(`Unexpected error analyzing "${domain}": ${err?.message || err}`);
                     })
                     .finally(() => {
@@ -209,7 +361,7 @@ export async function runBilledPipeline({
                     });
             }
 
-            if (inFlight === 0 && (nextIndex >= pending.length || chargeLimitReached)) {
+            if (inFlight === 0 && (nextIndex >= pending.length || stats.chargeLimitReached || control.stopped)) {
                 resolve();
             }
         };
@@ -217,17 +369,198 @@ export async function runBilledPipeline({
         dispatchNext();
     });
 
-    if (chargeLimitReached) {
-        skippedDueToBudget += pending.length - nextIndex;
+    if (stats.chargeLimitReached) {
+        stats.skippedDueToBudget += pending.length - nextIndex;
     }
 
     return {
         succeeded: state.succeeded,
         failed: state.failed,
         chargedEvents: state.charged,
-        skippedDueToBudget,
-        chargeLimitReached,
+        skippedDueToBudget: stats.skippedDueToBudget,
+        chargeLimitReached: stats.chargeLimitReached,
+        interrupted: stats.interrupted,
+        unexpectedErrors: stats.unexpectedErrors,
+        stopReason: control.stopReason,
     };
+}
+
+/**
+ * Cumulative run summary (OUTPUT). Built from the persisted ledger, so a resurrected or migrated
+ * run reports totals for the whole run, not only its last segment.
+ */
+export function buildRunSummary({ state, domains, stats = {}, status, startedAt, now = Date.now, platformChargedEventCount = null }) {
+    const inputKeys = new Set(domains.map(storeKey));
+    let processed = 0;
+    let awaitingChargeConfirmation = 0;
+    for (const [key, value] of Object.entries(state.done)) {
+        if (!inputKeys.has(key)) continue;
+        processed += 1;
+        if (value === 'delivered') awaitingChargeConfirmation += 1;
+    }
+    return {
+        actor: 'shopify-store-xray',
+        vendor: 'VelaGrid Labs',
+        chargeEvent: CHARGE_EVENT_NAME,
+        status,
+        totalInputDomains: domains.length,
+        processedDomains: processed,
+        remainingDomains: inputKeys.size - processed,
+        succeeded: state.succeeded,
+        failed: state.failed,
+        chargedEvents: state.charged,
+        platformChargedEventCount,
+        awaitingChargeConfirmation,
+        skippedDueToBudget: stats.skippedDueToBudget ?? 0,
+        chargeLimitReached: stats.chargeLimitReached ?? false,
+        interruptedInThisSegment: stats.interrupted ?? 0,
+        unexpectedErrorsInThisSegment: stats.unexpectedErrors ?? 0,
+        runSegments: state.segments,
+        elapsedMs: now() - startedAt,
+        updatedAt: new Date(now()).toISOString(),
+        finishedAt: status === 'running' ? null : new Date(now()).toISOString(),
+    };
+}
+
+/**
+ * One run segment (a fresh start, a resurrect or a post-migration restart), with every platform
+ * dependency injected: loads the ledger, registers shutdown handlers and the timeout guard, runs
+ * the pipeline and always leaves a durable RUN_STATE and a cumulative OUTPUT behind.
+ */
+export async function executeRun({
+    domains,
+    maxConcurrency,
+    isPpe,
+    analyze,
+    charge,
+    pushData,
+    getValue,
+    setValue,
+    on = () => {},
+    getRemainingBudget = () => Infinity,
+    getChargedEventCount = null,
+    findDeliveredRows = null,
+    runId = null,
+    timeoutAt = null,
+    logger = log,
+    now = Date.now,
+    summaryIntervalMs = 5_000,
+}) {
+    const startedAt = now();
+    const state = normalizeState(await getValue(STATE_KEY));
+    state.segments += 1;
+    if (state.segments > 1) {
+        logger.info(`Resuming run (segment ${state.segments}): ${Object.keys(state.done).length} stores already processed, ${state.charged} events already charged. They will not be charged again.`);
+    }
+
+    const control = createRunControl();
+    const stats = {};
+    let status = 'running';
+
+    const statePersister = createSerialPersister({
+        write: (snapshot) => setValue(STATE_KEY, snapshot),
+        snapshot: () => state,
+        logger,
+        label: STATE_KEY,
+    });
+    const currentSummary = () => buildRunSummary({
+        state,
+        domains,
+        stats,
+        status: control.stopReason ?? status,
+        startedAt,
+        now,
+        platformChargedEventCount: isPpe && getChargedEventCount ? getChargedEventCount() : null,
+    });
+    const summaryPersister = createSerialPersister({
+        write: (snapshot) => setValue(SUMMARY_KEY, snapshot),
+        snapshot: currentSummary,
+        logger,
+        label: SUMMARY_KEY,
+    });
+
+    registerShutdownHandlers({
+        on,
+        control,
+        flushState: statePersister.flush,
+        flushSummary: summaryPersister.flush,
+        logger,
+    });
+    const cancelTimeoutGuard = scheduleTimeoutGuard({
+        timeoutAt,
+        control,
+        logger,
+        now,
+        onHardStop: async () => {
+            await control.drain();
+            await statePersister.flushSafe();
+            await summaryPersister.flushSafe();
+        },
+    });
+
+    // State after every billing step; the summary at start and then at most every few seconds, so
+    // even a hard kill (OOM) leaves a recent cumulative OUTPUT behind
+    let lastSummaryAt = now();
+    const persist = async () => {
+        await statePersister.flushSafe();
+        if (now() - lastSummaryAt >= summaryIntervalMs) {
+            lastSummaryAt = now();
+            summaryPersister.flushSafe();
+        }
+    };
+
+    await statePersister.flushSafe();
+    await summaryPersister.flushSafe();
+    try {
+        await runBilledPipeline({
+            domains,
+            maxConcurrency,
+            isPpe,
+            state,
+            getRemainingBudget,
+            analyze,
+            charge,
+            pushData,
+            persist,
+            findDeliveredRows,
+            idempotencyKey: (key) => chargeIdempotencyKey(runId, CHARGE_EVENT_NAME, key),
+            control,
+            stats,
+            logger,
+        });
+        status = 'completed';
+    } catch (err) {
+        status = 'failed';
+        throw err;
+    } finally {
+        cancelTimeoutGuard();
+        await statePersister.flushSafe();
+        await summaryPersister.flushSafe();
+    }
+
+    return currentSummary();
+}
+
+/**
+ * Find rows of the given stores among the newest dataset rows (store key -> row status). Used only
+ * on resume, for the few stores (at most the concurrency) whose push was in flight when the
+ * previous segment died.
+ * @param {Set<string>} keys
+ * @param {{ pageSize?: number, maxRows?: number }} [options]
+ * @returns {Promise<Map<string, string>>}
+ */
+export async function findDeliveredStoreRows(keys, { pageSize = 1000, maxRows = 10_000 } = {}) {
+    const dataset = await Actor.openDataset();
+    const found = new Map();
+    for (let offset = 0; offset < maxRows && found.size < keys.size; offset += pageSize) {
+        const { items } = await dataset.getData({ desc: true, offset, limit: pageSize, fields: ['inputDomain', 'status'] });
+        for (const row of items) {
+            const key = storeKey(String(row?.inputDomain ?? ''));
+            if (keys.has(key) && !found.has(key)) found.set(key, row.status === 'ok' ? 'ok' : 'error');
+        }
+        if (items.length < pageSize) break;
+    }
+    return found;
 }
 
 /**
@@ -236,7 +569,6 @@ export async function runBilledPipeline({
 async function main() {
     await Actor.init();
 
-    const startedAt = Date.now();
     const input = (await Actor.getInput()) ?? {};
 
     const domains = sanitizeDomains(input.domains);
@@ -256,6 +588,7 @@ async function main() {
     const chargingManager = Actor.getChargingManager();
     const pricingInfo = chargingManager.getPricingInfo();
     const isPpe = Boolean(pricingInfo?.isPayPerEvent);
+    const env = Actor.getEnv();
 
     log.info('Starting Shopify & E-Com Store X-Ray (VelaGrid Labs)', {
         totalDomains: domains.length,
@@ -267,32 +600,34 @@ async function main() {
         payPerEventEnabled: isPpe,
     });
 
-    const totals = await runBilledPipeline({
+    const summary = await executeRun({
         domains,
         maxConcurrency,
         isPpe,
-        // Auto-persisted by the SDK, including right before a platform migration
-        state: await Actor.useState('RUN_STATE', {}),
-        getRemainingBudget: () => chargingManager.calculateMaxEventChargeCountWithinLimit(CHARGE_EVENT_NAME),
         analyze: (domain) =>
             analyzeStore(domain, { checkCatalog, extractContacts, verifyEmailMx, requestTimeoutMs }),
         charge: (options) => Actor.charge(options),
         pushData: (item) => Actor.pushData(item),
+        // RUN_STATE is written right after every charge, not only on the SDK's periodic event
+        getValue: (key) => Actor.getValue(key),
+        setValue: (key, value) => Actor.setValue(key, value),
+        on: (event, handler) => Actor.on(event, handler),
+        getRemainingBudget: () => chargingManager.calculateMaxEventChargeCountWithinLimit(CHARGE_EVENT_NAME),
+        getChargedEventCount: () => chargingManager.getChargedEventCount(CHARGE_EVENT_NAME),
+        findDeliveredRows: findDeliveredStoreRows,
+        runId: env.actorRunId,
+        timeoutAt: env.timeoutAt,
     });
 
-    const summary = {
-        actor: 'shopify-store-xray',
-        vendor: 'VelaGrid Labs',
-        chargeEvent: CHARGE_EVENT_NAME,
-        totalInputDomains: domains.length,
-        ...totals,
-        elapsedMs: Date.now() - startedAt,
-        finishedAt: new Date().toISOString(),
-    };
-
-    await Actor.setValue('OUTPUT', summary);
     log.info('Store X-Ray run finished', summary);
 
+    if (summary.status === 'timeout' && summary.remainingDomains > 0) {
+        await Actor.exit(
+            `Stopped before the run timeout: ${summary.processedDomains}/${summary.totalInputDomains} stores processed. `
+            + 'Resurrect the run or raise its timeout to continue; already billed stores are never charged again.',
+        );
+        return;
+    }
     await Actor.exit();
 }
 

@@ -591,7 +591,7 @@ describe('T-012 PPE billing invariance (ok-only, $0 for errors)', () => {
                 rows.push(r);
             },
         });
-        assert.deepEqual(charges, [{ eventName: 'store-analyzed', count: 1 }]);
+        assert.deepEqual(charges.map(({ eventName, count }) => ({ eventName, count })), [{ eventName: 'store-analyzed', count: 1 }]);
         assert.equal(CHARGE_EVENT_NAME, 'store-analyzed');
         assert.equal(totals.succeeded, 1);
         assert.equal(totals.failed, 3);

@@ -187,7 +187,8 @@ This Actor uses transparent **Apify Pay-per-Event (PPE)** billing — no monthly
 
 - **Sitemap, Plus/Hydrogen/Markets signals and 2026 app detection are included** in the same per-store price — no new events.
 - **Zero charge on failures:** Unreachable domains, DNS errors, HTTP 4xx/5xx blocks, bot challenges, empty or non-HTML pages, or invalid URLs are logged with `status: "error"` at **$0.00**.
-- **No double billing:** `https://`, `www.`, and path variants of the same store count once, and progress is persisted across platform migrations.
+- **No double billing:** `https://`, `www.`, and path variants of the same store count once. Progress (`RUN_STATE`) is saved to the key-value store right after every charge, and each charge carries a per-run, per-store idempotency key, so a crashed, aborted, timed-out or migrated run that you **Resurrect** skips every store it already billed and never writes its row twice.
+- **Cumulative run summary:** the `OUTPUT` record is written at start, during the run, on abort, migration and shortly before the run timeout, and always reports totals for the whole run (including resurrected segments): processed, succeeded, failed and charged stores.
 - **Strict budget control:** Set `maxTotalChargeUsd` on any run; the Actor automatically monitors remaining budget (`eventChargeLimitReached`) and stops cleanly without overcharging.
 
 ---
