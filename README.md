@@ -138,7 +138,7 @@ For every store domain or URL, the Actor returns structured intelligence across 
     "productSampleCount": 321,
     "publishedProductsCount": 321,
     "catalogTruncated": false,
-    "pagesFetched": 2,
+    "pagesFetched": 3,
     "priceMin": 11.95,
     "priceAvg": 85.93,
     "priceMax": 467.75,

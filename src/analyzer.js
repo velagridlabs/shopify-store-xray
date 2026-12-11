@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import * as cheerio from 'cheerio';
 import { safeFetch, validateUrlSyntax, SSRFError } from './ssrf.js';
 import { detectTechnologies, detectShopifySignals, extractShopifyMetadata } from './signatures.js';
@@ -553,8 +554,30 @@ export const MAX_CATALOG_PRODUCTS = 5000;
 export const CATALOG_PAGE_SIZES = [CATALOG_PAGE_SIZE, 50, 25];
 /** Byte cap of one `/products.json` page: bounds the download and the parsed objects it becomes. */
 export const MAX_CATALOG_PAGE_BYTES = 4 * 1024 * 1024;
-/** Hard cap on catalog requests per store (pages, smaller-page retries and transient retries). */
+/**
+ * Hard cap on catalog requests per store (pages, smaller-page retries and transient retries): the
+ * safe page ceiling. Short pages do not end the walk (see `fetchCatalogSample`), so this also
+ * bounds a store that hides most products. Stopping here with more to read reports truncated.
+ */
 export const MAX_CATALOG_REQUESTS = 24;
+
+/**
+ * Identity of one `/products.json` product, for the repeated-page guard: its id, else its handle,
+ * else a digest of the product (a fixed-size key, so 5,000 keys stay a few hundred KB).
+ */
+function catalogProductKey(product) {
+    if (product && typeof product === 'object') {
+        if (product.id != null && (typeof product.id === 'number' || typeof product.id === 'string')) return `i:${product.id}`;
+        if (typeof product.handle === 'string' && product.handle) return `h:${product.handle.slice(0, 256)}`;
+    }
+    let text;
+    try {
+        text = JSON.stringify(product) ?? String(product);
+    } catch {
+        text = String(product);
+    }
+    return `d:${createHash('sha1').update(text).digest('base64')}`;
+}
 const CATALOG_RETRY_DELAY_MS = 1000;
 
 const TRANSIENT_HTTP = new Set([408, 425, 429, 500, 502, 503, 504]);
@@ -562,9 +585,16 @@ const TRANSIENT_ERROR_CODES = new Set(['TIMEOUT', 'ECONNRESET', 'ETIMEDOUT', 'EP
 
 /**
  * Fetch a catalog sample from `/products.json?limit=250&page=N`, page by page, up to
- * `maxProducts` products. Nothing is truncated silently: `truncated` says whether the store has
- * more products than were sampled, and `status` separates an endpoint the store has disabled
- * from a fetch that failed.
+ * `maxProducts` products. Nothing is truncated silently: `reachedEnd` says the whole catalog was
+ * read, and `status` separates an endpoint the store has disabled from a fetch that failed.
+ *
+ * Shopify applies `limit` before it drops unpublished and hidden products, so a page can hold
+ * fewer than `limit` products while later pages still hold more (T-045: teveo.com served 249 on
+ * page 1 of ~3,300). A short page therefore never ends the walk. It ends, as the end of the
+ * catalog, on a page with no products or a page whose products were all seen already (a store
+ * that wraps around or repeats its last page); it ends short of the end at `maxProducts`, at
+ * `MAX_CATALOG_REQUESTS`, or on an error. The page number follows the server's offset (each page
+ * consumes `limit` slots however many products it returns), not the count of products kept.
  *
  * @param {{
  *   origin: string,
@@ -597,6 +627,10 @@ export async function fetchCatalogSample({
     let sizeIndex = 0;
     let requests = 0;
     let pagesFetched = 0;
+    /** Server-side offset: `limit` slots per page read, whatever the page returned. */
+    let serverOffset = 0;
+    /** @type {Set<string>} keys of the products kept, at most `cap` of them */
+    const seen = new Set();
     let reachedEnd = false;
     let errorCode = null;
     let httpStatus = null;
@@ -606,8 +640,7 @@ export async function fetchCatalogSample({
 
     while (accumulator.productCount < cap && requests < MAX_CATALOG_REQUESTS) {
         const size = CATALOG_PAGE_SIZES[sizeIndex];
-        const offset = accumulator.productCount;
-        const page = Math.floor(offset / size) + 1;
+        const page = Math.floor(serverOffset / size) + 1;
         const url = `${origin}/products.json?limit=${size}${page > 1 ? `&page=${page}` : ''}`;
         requests += 1;
 
@@ -662,12 +695,30 @@ export async function fetchCatalogSample({
 
         pagesFetched += 1;
         status = 'ok';
+        serverOffset += size;
         const products = json.products;
-        accumulator.add(products.slice(0, cap - offset));
-        if (products.length < size) {
+        if (products.length === 0) {
             reachedEnd = true;
             break;
         }
+        const room = cap - accumulator.productCount;
+        const fresh = [];
+        let newOnPage = 0;
+        for (const product of products) {
+            const key = catalogProductKey(product);
+            if (seen.has(key)) continue;
+            newOnPage += 1;
+            if (fresh.length < room) {
+                seen.add(key);
+                fresh.push(product);
+            }
+        }
+        if (newOnPage === 0) {
+            // Every product repeats an earlier page: the store wrapped around past its last page
+            reachedEnd = true;
+            break;
+        }
+        accumulator.add(fresh);
     }
 
     if (pagesFetched === 0 && status !== 'disabled') status = 'failed';

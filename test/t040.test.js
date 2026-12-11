@@ -290,7 +290,8 @@ describe('T-040 catalog pagination (benchmark: 7/33 price misses from a silent 5
         assert.equal(sample.status, 'ok');
         assert.equal(sample.productCount, 119);
         assert.equal(sample.reachedEnd, true);
-        assert.deepEqual(calls.map((c) => `${c.limit}:${c.page}`), ['250:1', '50:1', '50:2', '50:3']);
+        // T-045: a short page is not the end; the empty page 4 is
+        assert.deepEqual(calls.map((c) => `${c.limit}:${c.page}`), ['250:1', '50:1', '50:2', '50:3', '50:4']);
         assert.ok(calls.every((c) => c.cap === MAX_CATALOG_PAGE_BYTES));
         const m = sample.accumulator.finish('INR');
         // Benchmark: the Actor reported [899, 5459.54, 12999] from 49-50 products; live snapshot [599, 8214.51, 33499] over 119
@@ -332,7 +333,7 @@ describe('T-040 catalog pagination (benchmark: 7/33 price misses from a silent 5
         const midSample = await fetchCatalogSample({ origin: 'https://mid.example', fetchFn: mid.fetchFn, timeoutMs: 1000 });
         assert.equal(midSample.productCount, 600);
         assert.equal(midSample.reachedEnd, true);
-        assert.deepEqual(mid.calls.map((c) => c.page), [1, 2, 3]);
+        assert.deepEqual(mid.calls.map((c) => c.page), [1, 2, 3, 4]);
 
         // Exactly 1,000 products: the last page is full, /meta.json confirms nothing is missing
         const exact = catalogServer(syntheticProducts(1000), { published: 1000 });
@@ -359,7 +360,11 @@ describe('T-040 catalog pagination (benchmark: 7/33 price misses from a silent 5
                 return jsonRes(url, { products: all.slice((page - 1) * 250, page * 250) });
             },
         });
-        assert.deepEqual(urls, ['https://s.example/products.json?limit=250', 'https://s.example/products.json?limit=250&page=2']);
+        assert.deepEqual(urls, [
+            'https://s.example/products.json?limit=250',
+            'https://s.example/products.json?limit=250&page=2',
+            'https://s.example/products.json?limit=250&page=3',
+        ]);
     });
 
     it('separates a disabled endpoint from a failed fetch, retries one transient failure, and never truncates silently', async () => {
