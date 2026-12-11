@@ -9,14 +9,14 @@
   "ppe_event": {
     "store-analyzed": {
       "eventTitle": "Store analyzed",
-      "eventDescription": "Charged once per successfully analyzed storefront (Shopify or other detected e-commerce platform). Failed, blocked, password-protected, closed, and no-store-data rows cost $0.",
+      "eventDescription": "Charged once per site that is successfully analyzed and returns store data (theme, catalog, apps, pixels, payments, email, phone or a detected platform). Failed, blocked, password-protected, closed, and no-store-data rows cost $0.",
       "eventPriceUsd": 0.003
     }
   },
   "monetization_notes": [
     "Remove the synthetic 'apify-default-dataset-item' event: with it enabled, free error rows would be billed.",
     "If the price changes, update the README pricing table to match.",
-    "Store page fix (T-053): the live store-analyzed eventDescription dropped the leading 'C' of 'Charged' and limited charging to Shopify stores although non-Shopify storefronts are charged too. Replace it with the eventDescription above via the Console Monetization tab or the pricingInfos API, keeping eventTitle and eventPriceUsd unchanged."
+    "Store page fix (T-053): the live store-analyzed eventDescription dropped the leading 'C' of 'Charged' and limited charging to Shopify stores although other platforms, and sites whose platform is not identified but that return store data, are charged too. Replace it with the eventDescription above via the Console Monetization tab or the pricingInfos API, keeping eventTitle and eventPriceUsd unchanged."
   ],
   "environment_variables": [],
   "default_run_options": {

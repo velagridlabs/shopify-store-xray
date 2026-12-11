@@ -287,11 +287,22 @@ describe('T-053 schema, deploy spec and copy integrity', () => {
         }
     });
 
+    it('charge event copy matches the gate: every listed signal alone is billable, also on an Unknown platform', () => {
+        const row = { status: 'ok', inputDomain: 'a.example', domain: 'a.example', platform: 'Unknown' };
+        assert.equal(assessStoreData(row)?.status, 'no_store_data');
+        for (const signal of [
+            { themeName: 'Dawn' }, { productSampleCount: 3 }, { apps: ['Klaviyo'] }, { pixels: ['Meta Pixel'] },
+            { payments: ['PayPal'] }, { primaryEmail: 'hi@a.example' }, { phones: ['+15550100'] }, { platform: 'WooCommerce' },
+        ]) {
+            assert.equal(assessStoreData({ ...row, ...signal }), null, JSON.stringify(signal));
+        }
+    });
+
     it('no "harged" typo anywhere, and the charge event covers every detected platform', () => {
         for (const f of files) assert.equal(/\bharged\b/i.test(read(f)), false, f);
         assert.equal(
             spec.ppe_event['store-analyzed'].eventDescription,
-            'Charged once per successfully analyzed storefront (Shopify or other detected e-commerce platform). Failed, blocked, password-protected, closed, and no-store-data rows cost $0.',
+            'Charged once per site that is successfully analyzed and returns store data (theme, catalog, apps, pixels, payments, email, phone or a detected platform). Failed, blocked, password-protected, closed, and no-store-data rows cost $0.',
         );
     });
 
