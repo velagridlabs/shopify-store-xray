@@ -14,13 +14,13 @@ Turn any list of e-commerce domains into enriched B2B lead & competitive intelli
 | --- | --- | --- |
 | **Pricing** | **$3.00 / 1,000 stores** (`$0.003` / store) | $5.99+ / 1,000 stores + proxy fees |
 | **Operations & Pricing** | **Zero-maintenance hosted pipeline** (flat per-store fee, no hidden add-ons) | Complex setup & variable add-ons |
-| **Throughput** | **About 2 s per store** on the default 1,024 MB (225 stores in about 7 minutes), up to 20× concurrency on more memory | Slow run queues & frequent retries |
+| **Throughput** | **About 3.3 s per store wall clock** on the default 1,024 MB with `maxConcurrency: 5` (about 220 stores in about 12 minutes; per-store p50 about 11.5 s), up to 20× concurrency on more memory | Slow run queues & frequent retries |
 | **Platforms Detected** | **9 platforms** (Shopify, WooCommerce, Shopware, PrestaShop, Magento, BigCommerce, Wix, Squarespace, Webflow) | Shopify-only |
 | **Tech Stack Detection** | **100+ apps, ad pixels & payment providers** incl. 2026 apps (Alia, Intelligems, UpCart, Aftersell, Gorgias AI, Triple Whale Sonar, Shop Minis) | Basic or outdated signatures |
 | **Shopify Depth** | **Plus, Hydrogen headless, Markets multi-currency & Checkout Extensibility** signals + **sitemap catalog velocity** | Platform = "Shopify" and nothing else |
 | **Email Quality** | Deep contact/legal crawl + **live DNS MX & provider check** | Raw unverified regex dumps |
 | **Ad Pixels** | Reads Shopify's web-pixels manager (`webPixelsConfigList`) **and** inline tags, with the **pixel IDs** (Meta, TikTok, GA4, Google Ads, Pinterest, Microsoft UET, Reddit) | Inline `<script>` tags only (misses most app-installed pixels) |
-| **Failed Stores** | **$0 charged** (only pay on successful analysis; password-protected and closed shops are free) | Charged on empty/error rows |
+| **Failed Stores** | **$0 charged** (only pay on successful analysis; password-protected and closed shops, and pages with no storefront data, are free) | Charged on empty/error rows |
 
 ---
 
@@ -50,7 +50,7 @@ For every store domain or URL, the Actor returns structured intelligence across 
    - `isShopifyPlus` + `shopifyPlusConfidence` (`none` / `low` / `medium` / `high`), `isHydrogenHeadless`, `hasShopifyMarkets`, `hasCheckoutExtensibility`, `detectedCurrencies`, and `platformSignals` (the raw evidence behind each flag, e.g. `markets:localization-form`, `hydrogen:oxygen-header`).
    - Conservative by design: Plus needs at least two evidence points (a single weak hint stays `low` and does **not** set the flag); Hydrogen needs a Hydrogen/Oxygen marker or Remix + Storefront API together; Markets needs a localization form, market URL prefix, non-1.0 currency rate, 2+ hreflang locales or 2+ currencies.
 5. **Sitemap Catalog Velocity (bounded `/sitemap.xml` probe)**
-   - `sitemapProductCount`, `sitemapCollectionCount` (exact totals across all child sitemaps) and `newestCollectionAt` (UTC ISO-8601 date of the freshest collection) — how big the full catalog is and how actively the merchant is launching collections.
+   - `sitemapProductCount`, `sitemapCollectionCount` (product and collection URLs counted in the child sitemaps that were read; stores with multi-locale or duplicate child sitemaps can be overcounted, so treat them as catalog-size estimates; `productSampleCount` is read from the catalog itself) and `newestCollectionAt` (UTC ISO-8601 date of the freshest collection) — how big the full catalog is and how actively the merchant is launching collections.
    - Hard-bounded: max 1 index + 5 product + 3 collection sitemaps, 1 MB / 3 MB response caps, same-host only, SSRF-validated on every hop, linear-time scanning (no XML parser, no XXE). A missing, blocked, oversized or malformed sitemap returns `null` and **never** fails (or bills differently) the store analysis. Counts are `null` rather than partial when a catalog exceeds the caps.
    - Controlled by `checkCatalog` (Shopify stores only).
 6. **Contact, Legal & Social Discovery (Max 4 Pages / Store)**
@@ -76,7 +76,8 @@ For every store domain or URL, the Actor returns structured intelligence across 
 
 ### Run settings
 
-- **Defaults:** 1,024 MB memory and a 60-minute timeout. They are sized for lists of 200+ stores, and the minimum allowed memory is 512 MB.
+- **Defaults:** 1,024 MB memory and a 60-minute timeout. They are sized for lists of 200+ stores: in a 220-store test the run took about 12 minutes (about 3.3 s per store wall clock at `maxConcurrency: 5`) and peaked at 213 MiB.
+- **512 MB is accepted but not recommended:** the minimum allowed memory is 512 MB, but its smaller CPU share makes large pages time out. In the same 220-store test, 512 MB analyzed 169 stores against 200 at 1,024 MB, roughly **18% fewer**. Failed stores are free, but keep the 1,024 MB default for complete results.
 - **Bounded memory:** each page is reduced to its fields as soon as it arrives. The Node.js heap is capped to the run memory, and concurrency is limited to what the memory can hold. In a 225-store test with every page at the 2 MB size cap, peak memory stayed at about a third of the default.
 - **Large homepages:** homepages up to 8 MB are analyzed (big brands' Shopify homepages reach 5.6 MB). Scripts and styles are stripped before the page is parsed, so in a stress test with 5 stores of 5.6 MB each in flight, peak memory stayed under 400 MB.
 - **Long lists:** shortly before the timeout the run stops cleanly and saves its progress. Resurrect it, or raise the timeout, to continue. Stores already billed are never charged again.
@@ -189,11 +190,11 @@ Dataset views (also linked from the Output tab and usable as `?view=` on the dat
 | Column | Description |
 | --- | --- |
 | `platform` / `themeName` | Detected e-commerce engine and active Shopify theme |
-| `status` | `ok` (billed), `error`, `password_protected` or `store_closed` (all free) |
+| `status` | `ok` (billed), `error`, `password_protected`, `store_closed`, `no_store_data` or `non_store` (all free) |
 | `apps` / `pixels` / `payments` | Installed apps, ad/attribution pixels, and payment/BNPL gateways |
 | `pixelIds` | Configured IDs per pixel (Meta, TikTok, GA4 `G-`, Google Ads `AW-`, Pinterest, Microsoft UET, Reddit) |
 | `productSampleCount` / `catalogTruncated` / `priceAvg` / `priceCurrency` / `inStockRatio` | Catalog sample size and whether the store has more, average SKU price and the currency it is in, live inventory availability |
-| `sitemapProductCount` / `sitemapCollectionCount` / `newestCollectionAt` | Full-catalog size from sitemaps and freshness of the newest collection (`null` if unavailable) |
+| `sitemapProductCount` / `sitemapCollectionCount` / `newestCollectionAt` | Product and collection URLs counted in the store's sitemaps (multi-locale or duplicate sitemaps can overcount) and freshness of the newest collection (`null` if unavailable) |
 | `isShopifyPlus` / `isHydrogenHeadless` / `hasShopifyMarkets` / `hasCheckoutExtensibility` | Shopify Plus, headless Hydrogen, Markets multi-currency and Checkout Extensibility signals (`platformSignals` lists the evidence) |
 | `primaryEmail` / `domainMxValid` / `emailProvider` | Best contact email with DNS MX validity and detected mail provider |
 | `phones` / `socials` | Extracted phone numbers and verified brand social handles |
@@ -206,11 +207,12 @@ This Actor uses transparent **Apify Pay-per-Event (PPE)** billing — no monthly
 
 | Event Name | Price | When It Is Charged |
 | --- | --- | --- |
-| `store-analyzed` | **$0.003 per store** (`$3.00 / 1,000 stores`) | Charged **only** after a store is successfully fetched and analyzed (`status: "ok"`). |
+| `store-analyzed` | **$0.003 per store** (`$3.00 / 1,000 stores`) | Charged **only** after a storefront (Shopify or another detected e-commerce platform) is successfully fetched and analyzed and carries storefront data (`status: "ok"`). |
 
 - **Sitemap, Plus/Hydrogen/Markets signals and 2026 app detection are included** in the same per-store price — no new events.
 - **Zero charge on failures:** Unreachable domains, DNS errors, HTTP 4xx/5xx blocks, bot challenges, empty or non-HTML pages, or invalid URLs are logged with `status: "error"` at **$0.00**.
 - **Zero charge on locked or closed shops:** Shopify password pages (including "Opening soon" pages) are delivered with `status: "password_protected"`, and closed or unavailable stores (HTTP 402 "Store unavailable", Shopify's unavailable-shop page) with `status: "store_closed"`, both at **$0.00** and with `billable: false`.
+- **Zero charge on pages with no storefront data:** a page that loads but shows no theme, catalog, apps (beyond infrastructure such as Cloudflare), payments, email or phone (for example a near-empty page, or a headless storefront that exposes only social links) is delivered with `status: "no_store_data"`; an e-commerce platform's own corporate site, or a redirect to another domain with no storefront on it, is delivered with `status: "non_store"`. Both cost **$0.00** with `billable: false`, and the fields that were found are kept.
 - **No double billing:** `https://`, `www.`, and path variants of the same store count once. Progress (`RUN_STATE`) is saved to the key-value store right after every charge, and each charge carries a per-run, per-store idempotency key, so a crashed, aborted, timed-out or migrated run that you **Resurrect** skips every store it already billed and never writes its row twice.
 - **Cumulative run summary:** the `OUTPUT` record is written at start, during the run, on abort, migration and shortly before the run timeout, and always reports totals for the whole run (including resurrected segments): processed, succeeded, failed and charged stores.
 - **Strict budget control:** Set `maxTotalChargeUsd` on any run; the Actor automatically monitors remaining budget (`eventChargeLimitReached`) and stops cleanly without overcharging.

@@ -9,13 +9,14 @@
   "ppe_event": {
     "store-analyzed": {
       "eventTitle": "Store analyzed",
-      "eventDescription": "Charged once per store that is successfully fetched and analyzed (status ok), on any detected platform. Unreachable, blocked, invalid and failed stores are free.",
+      "eventDescription": "Charged once per successfully analyzed storefront (Shopify or other detected e-commerce platform). Failed, blocked, password-protected, closed, and no-store-data rows cost $0.",
       "eventPriceUsd": 0.003
     }
   },
   "monetization_notes": [
     "Remove the synthetic 'apify-default-dataset-item' event: with it enabled, free error rows would be billed.",
-    "If the price changes, update the README pricing table to match."
+    "If the price changes, update the README pricing table to match.",
+    "Store page fix (T-053): the live store-analyzed eventDescription dropped the leading 'C' of 'Charged' and limited charging to Shopify stores although non-Shopify storefronts are charged too. Replace it with the eventDescription above via the Console Monetization tab or the pricingInfos API, keeping eventTitle and eventPriceUsd unchanged."
   ],
   "environment_variables": [],
   "default_run_options": {
@@ -26,8 +27,8 @@
   "default_run_options_notes": [
     "Apply with PUT /v2/acts/{actorId} (defaultRunOptions). actor.json carries the same memory as defaultMemoryMbytes, plus minMemoryMbytes 512; it has no timeout field.",
     "Memory (T-037 replay, 225 stores, 1024 MB / 0.25 vCPU): peak RSS 186 MiB with real Shopify homepages and near-cap catalogs and sitemaps (the previous build peaked at 702 MiB on the same load and was OOM-killed at 512 MB), and 342 MiB with every page at every size cap.",
-    "Why not 512 MB: memory-safe (no OOM in any test), but its 0.125 vCPU share starves the event loop: 956 s for 225 typical stores with 2 request timeouts, and 28 of 60 timeouts when every page is at the size cap. Timeouts are free error rows. minMemoryMbytes stays 512 for small lists.",
-    "Timeout: 225 typical stores took 398 s (about 1.8 s per store) at 1024 MB, and 1,678 s when every page is at the size cap, so 3600 s fits well over 1,000 typical stores. Close to the timeout the run stops cleanly, saves RUN_STATE and OUTPUT, and a resurrect continues without charging any store twice.",
+    "Why not 512 MB: memory-safe (no OOM in any test), but its 0.125 vCPU share starves the event loop. Round-2 field benchmark (2026-12-11, 220-store holdout): 512 MB analyzed 169/220 stores vs 200/220 at the default 1,024 MB, roughly 18% of stores lost to TIMEOUT/ETIMEDOUT/DNS_TIMEOUT on large pages (1,107 s vs 734 s). Timeouts are free error rows. minMemoryMbytes stays 512 (accepted minimum, documented as not recommended in README and input_schema); recommend the 1,024 MB default.",
+    "Timeout: round-2 field benchmark (2026-12-11) at 1024 MB / maxConcurrency 5: 220 stores in 734 s (about 3.3 s per store wall clock, about 12 minutes; per-store p50 11.5 s, p95 38.2 s), peak 213 MiB. So 3600 s fits about 1,000 typical stores. Close to the timeout the run stops cleanly, saves RUN_STATE and OUTPUT, and a resurrect continues without charging any store twice.",
     "Concurrency is capped by run memory: (memoryMbytes - 192) / 64 stores in parallel, so the input default of 5 fits every memory from 512 MB up. The V8 heap is capped at 60% of the run memory by start.sh."
   ],
   "test_input": {

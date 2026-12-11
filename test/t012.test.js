@@ -564,7 +564,8 @@ describe('T-012 PPE billing invariance (ok-only, $0 for errors)', () => {
 
     it('charges exactly one store-analyzed event per ok row from the real analyzer, never for errors', async () => {
         const SHOP = 'https://billing.example';
-        const html = '<html><head><script src="https://cdn.shopify.com/s/a.js"></script></head></html>';
+        // A real storefront signal (theme): pages with no storefront data are free since T-053
+        const html = '<html><head><script src="https://cdn.shopify.com/s/a.js"></script><script>Shopify.theme = {"name":"Dawn","id":1};</script></head></html>';
         const fetchFn = async (url) => {
             if (url.startsWith('https://billing.example')) {
                 return url === `${SHOP}/`
@@ -606,7 +607,7 @@ describe('T-012 PPE billing invariance (ok-only, $0 for errors)', () => {
             verifyEmailMx: false,
             fetchFn: async (url) =>
                 url === 'https://billing.example/'
-                    ? { url, finalUrl: url, statusCode: 200, headers: { 'x-shopid': '9', 'content-type': 'text/html' }, body: '<html><script src="https://cdn.shopify.com/s/a.js"></script></html>', bodyBytes: 10 }
+                    ? { url, finalUrl: url, statusCode: 200, headers: { 'x-shopid': '9', 'content-type': 'text/html' }, body: '<html><script src="https://cdn.shopify.com/s/a.js"></script><script>Shopify.theme = {"name":"Dawn","id":1};</script></html>', bodyBytes: 10 }
                     : url.endsWith('/sitemap.xml')
                       ? Promise.reject(new SSRFError('blocked', 'SSRF_IP'))
                       : notFound(url),

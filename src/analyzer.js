@@ -3,6 +3,7 @@ import * as cheerio from 'cheerio';
 import { safeFetch, validateUrlSyntax, SSRFError } from './ssrf.js';
 import { detectTechnologies, detectShopifySignals, extractShopifyMetadata } from './signatures.js';
 import { fetchSitemapVelocity } from './sitemap.js';
+import { applyStoreDataGate } from './store_quality.js';
 import {
     extractEmails,
     getRegistrableDomain,
@@ -1509,7 +1510,8 @@ async function runAnalysis(rawDomain, options, startedAt) {
         primaryEmailObj?.mxProvider ?? domainMxResult?.mxProvider ?? null;
     const domainMxValid = domainMxResult ? domainMxResult.mxValid : null;
 
-    return {
+    // Pre-charge quality gate: a row without storefront data is delivered free (T-053)
+    return applyStoreDataGate({
         inputDomain: String(rawDomain),
         domain: finalDomain,
         url: home.finalUrl,
@@ -1567,5 +1569,5 @@ async function runAnalysis(rawDomain, options, startedAt) {
         contactPagesChecked,
         analyzedAt: new Date().toISOString(),
         elapsedMs: Date.now() - startedAt,
-    };
+    });
 }

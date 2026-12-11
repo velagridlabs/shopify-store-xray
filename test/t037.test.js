@@ -107,7 +107,8 @@ describe('T-037 stripHeavyMarkup (DOM input reduction)', () => {
 
 describe('T-037 analyzeStore releases pages and keeps results deterministic', () => {
     const SHOP = 'https://shop.example';
-    const home = `<html><head><title>Shop</title></head><body>
+    // Klaviyo is a storefront signal: pages with no storefront data are free since T-053
+    const home = `<html><head><title>Shop</title><script src="https://static.klaviyo.com/onsite/js/klaviyo.js"></script></head><body>
         <a href="/pages/contact">Contact</a><a href="/policies/legal-notice">Legal notice</a></body></html>`;
     const contactPage = (email, ig) => `<html><body><a href="mailto:${email}">m</a><a href="https://www.instagram.com/${ig}">i</a></body></html>`;
 

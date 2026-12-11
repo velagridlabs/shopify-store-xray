@@ -15,9 +15,11 @@
           "ok",
           "error",
           "password_protected",
-          "store_closed"
+          "store_closed",
+          "no_store_data",
+          "non_store"
         ],
-        "description": "ok (billed) | error | password_protected | store_closed. Only ok rows are billed."
+        "description": "ok (billed) | error | password_protected | store_closed | no_store_data (page loaded but carries no storefront data) | non_store (platform vendor site or cross-domain redirect with no storefront). Only ok rows are billed."
       },
       "platform": {
         "type": [
@@ -182,7 +184,8 @@
         "type": [
           "integer",
           "null"
-        ]
+        ],
+        "description": "Product URLs counted in the child sitemaps that were read. Multi-locale or duplicate child sitemaps can overcount; null if unavailable."
       },
       "sitemapCollectionCount": {
         "type": [

@@ -322,6 +322,8 @@ export async function runBilledPipeline({
             await control.track(commitError(key, result));
             if (result.status === 'password_protected' || result.status === 'store_closed') {
                 logger.info(`Not billed: "${domain}" is ${result.status === 'password_protected' ? 'password protected' : 'closed or unavailable'} (status=${result.status}).`);
+            } else if (result.status === 'no_store_data' || result.status === 'non_store') {
+                logger.info(`Not billed: "${domain}" carries no storefront data (status=${result.status}): ${result.error}`);
             } else {
                 logger.warning(`Failed to analyze "${domain}": [${result.errorCode}] ${result.error}`);
             }
