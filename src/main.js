@@ -2,7 +2,7 @@ import path from 'node:path';
 import v8 from 'node:v8';
 import { pathToFileURL } from 'node:url';
 import { Actor, log } from 'apify';
-import { analyzeStore } from './analyzer.js';
+import { analyzeStore, DEFAULT_MAX_CATALOG_PRODUCTS, MAX_CATALOG_PRODUCTS } from './analyzer.js';
 import { heapLimitMbytes, resolveConcurrency, runMemoryMbytes } from './memory.js';
 import {
     chargeIdempotencyKey,
@@ -279,7 +279,7 @@ export async function runBilledPipeline({
         }
 
         logger.info(
-            `Analyzed ${result.domain} | platform=${result.platform} | apps=${result.appCount} | products=${result.productSampleCount ?? 'n/a'} | emails=${result.emails?.length ?? 0} | ${result.elapsedMs}ms`,
+            `Analyzed ${result.domain} | platform=${result.platform} | apps=${result.appCount} | pixels=${result.pixels?.length ?? 0} | products=${result.productSampleCount ?? 'n/a'}${result.catalogTruncated ? '+' : ''} | emails=${result.emails?.length ?? 0} | ${result.elapsedMs}ms`,
         );
     };
 
@@ -317,9 +317,14 @@ export async function runBilledPipeline({
         }
 
         if (result.status !== 'ok') {
-            // Failed stores are NEVER charged, but written to dataset for error visibility
+            // Failed, password-protected and closed stores are NEVER charged, but written to the
+            // dataset (free) so every input has a row
             await control.track(commitError(key, result));
-            logger.warning(`Failed to analyze "${domain}": [${result.errorCode}] ${result.error}`);
+            if (result.status === 'password_protected' || result.status === 'store_closed') {
+                logger.info(`Not billed: "${domain}" is ${result.status === 'password_protected' ? 'password protected' : 'closed or unavailable'} (status=${result.status}).`);
+            } else {
+                logger.warning(`Failed to analyze "${domain}": [${result.errorCode}] ${result.error}`);
+            }
             return;
         }
 
@@ -599,6 +604,7 @@ async function main() {
         );
     }
     const requestTimeoutMs = clampInt(input.requestTimeoutMs, 3000, 30000, 12000);
+    const maxCatalogProducts = clampInt(input.maxCatalogProducts, 50, MAX_CATALOG_PRODUCTS, DEFAULT_MAX_CATALOG_PRODUCTS);
 
     const chargingManager = Actor.getChargingManager();
     const pricingInfo = chargingManager.getPricingInfo();
@@ -612,6 +618,7 @@ async function main() {
         verifyEmailMx,
         maxConcurrency,
         requestTimeoutMs,
+        maxCatalogProducts,
         memoryMbytes,
         heapLimitMb,
         payPerEventEnabled: isPpe,
@@ -622,7 +629,7 @@ async function main() {
         maxConcurrency,
         isPpe,
         analyze: (domain) =>
-            analyzeStore(domain, { checkCatalog, extractContacts, verifyEmailMx, requestTimeoutMs }),
+            analyzeStore(domain, { checkCatalog, extractContacts, verifyEmailMx, requestTimeoutMs, maxCatalogProducts }),
         charge: (options) => Actor.charge(options),
         pushData: (item) => Actor.pushData(item),
         // RUN_STATE is written right after every charge, not only on the SDK's periodic event

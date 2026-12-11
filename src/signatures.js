@@ -3,6 +3,8 @@
  * Operates purely on response headers + HTML/script content (zero headless browser needed).
  */
 
+import { extractInlinePixelIds, extractWebPixels, mergePixelIds } from './web_pixels.js';
+
 /**
  * Normalize HTTP response headers to lowercase string map.
  * @param {Record<string, string | string[] | undefined>} headers
@@ -974,6 +976,8 @@ export function detectShopifySignals(html, rawHeaders = {}) {
  *   isShopifyPlus: boolean,
  *   apps: string[],
  *   pixels: string[],
+ *   pixelIds: Record<string, string[]>,
+ *   webPixelsConfigFound: boolean,
  *   payments: string[],
  *   appsByCategory: Record<string, string[]>,
  *   appCount: number,
@@ -1067,6 +1071,18 @@ export function detectTechnologies(html, rawHeaders = {}) {
         }
     }
 
+    // 3. Pixels installed through Shopify's web-pixels manager (`webPixelsConfigList`), plus the
+    // IDs of every detected pixel. Runs on the raw HTML: the list lives in an inline script.
+    const webPixels = extractWebPixels(safeHtml);
+    const pixelIds = mergePixelIds(webPixels.pixelIds, extractInlinePixelIds(safeHtml));
+    for (const name of Object.keys(pixelIds)) {
+        if (apps.includes(name)) continue;
+        apps.push(name);
+        pixels.push(name);
+        if (!appsByCategory.pixels_attribution) appsByCategory.pixels_attribution = [];
+        appsByCategory.pixels_attribution.push(name);
+    }
+
     apps.sort((a, b) => a.localeCompare(b));
     pixels.sort((a, b) => a.localeCompare(b));
     payments.sort((a, b) => a.localeCompare(b));
@@ -1079,6 +1095,8 @@ export function detectTechnologies(html, rawHeaders = {}) {
         isShopifyPlus,
         apps,
         pixels,
+        pixelIds,
+        webPixelsConfigFound: webPixels.found,
         payments,
         appsByCategory,
         appCount: apps.length,
@@ -1137,6 +1155,7 @@ function extractBalancedJsonObject(source, openBraceIdx) {
  *   themeStoreId: number | null,
  *   myshopifyDomain: string | null,
  *   currency: string | null,
+ *   currencyRate: number | null,
  *   country: string | null,
  *   locale: string | null,
  * }}
@@ -1150,6 +1169,7 @@ export function extractShopifyMetadata(html) {
         themeStoreId: null,
         myshopifyDomain: null,
         currency: null,
+        currencyRate: null,
         country: null,
         locale: null,
     };
@@ -1201,6 +1221,12 @@ export function extractShopifyMetadata(html) {
     );
     if (currencyMatch) {
         result.currency = currencyMatch[1].toUpperCase();
+        // "rate" converts the shop's base currency into the visitor's active (presentment) one
+        const rateMatch = html
+            .slice(currencyMatch.index, currencyMatch.index + 300)
+            .match(/^Shopify\.currency\s*=\s*\{[^{}]{0,200}?["']?rate["']?\s*:\s*["']?(\d{1,9}(?:\.\d{1,15})?)["']?/);
+        const rate = rateMatch ? Number(rateMatch[1]) : NaN;
+        if (Number.isFinite(rate) && rate > 0) result.currencyRate = rate;
     }
 
     // 4. Shopify.country = "US"

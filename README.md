@@ -19,7 +19,8 @@ Turn any list of e-commerce domains into enriched B2B lead & competitive intelli
 | **Tech Stack Detection** | **100+ apps, ad pixels & payment providers** incl. 2026 apps (Alia, Intelligems, UpCart, Aftersell, Gorgias AI, Triple Whale Sonar, Shop Minis) | Basic or outdated signatures |
 | **Shopify Depth** | **Plus, Hydrogen headless, Markets multi-currency & Checkout Extensibility** signals + **sitemap catalog velocity** | Platform = "Shopify" and nothing else |
 | **Email Quality** | Deep contact/legal crawl + **live DNS MX & provider check** | Raw unverified regex dumps |
-| **Failed Stores** | **$0 charged** (only pay on successful analysis) | Charged on empty/error rows |
+| **Ad Pixels** | Reads Shopify's web-pixels manager (`webPixelsConfigList`) **and** inline tags, with the **pixel IDs** (Meta, TikTok, GA4, Google Ads, Pinterest, Microsoft UET, Reddit) | Inline `<script>` tags only (misses most app-installed pixels) |
+| **Failed Stores** | **$0 charged** (only pay on successful analysis; password-protected and closed shops are free) | Charged on empty/error rows |
 
 ---
 
@@ -37,11 +38,14 @@ For every store domain or URL, the Actor returns structured intelligence across 
    - **Support & Live Chat:** Gorgias, Zendesk, Intercom, Tidio, Crisp, LiveChat, Freshchat, Richpanel, Gladly, Shopify Inbox, **Gorgias AI**
    - **Merchandising & Builders:** Rebuy, Shogun, PageFly, GemPages, Zipify, Algolia, Searchspring, Klevu, Boost Commerce, Nosto, AfterShip, Loop Returns, Route, Tolstoy, Videowise, **UpCart** (slide cart), **Aftersell** (post-purchase), **Shop Minis**
    - **Ad Pixels & Attribution:** Meta Pixel, TikTok Pixel, Google Tag Manager, Google Analytics 4, Google Ads, Pinterest Tag, Snapchat Pixel, Reddit Pixel, Triple Whale, Northbeam, Elevar, Criteo, Microsoft UET, **Triple Whale Sonar**
+     - Most Shopify stores install Meta, TikTok and Google through the official sales-channel apps, which load from the web-pixels manager list (`webPixelsConfigList`) rather than inline tags. The Actor reads that list as well as inline snippets and returns the configured IDs in `pixelIds` (e.g. `{"Meta Pixel": ["…"], "Google Analytics 4": ["G-…"], "Google Ads": ["AW-…"]}`). A `GT-` combined Google tag alone is not reported as GA4 or Google Ads.
    - **Analytics & Testing:** Hotjar, Microsoft Clarity, FullStory, Segment, Mixpanel, Optimizely, VWO, Dynamic Yield, **Intelligems** (price testing), Cloudflare
    - **Payments & BNPL:** Shop Pay, Klarna, Afterpay, Affirm, Sezzle, Stripe, PayPal, Apple Pay, Mollie, Adyen, Amazon Pay
    - **Compliance & Localization:** OneTrust, Cookiebot, Pandectes, Usercentrics, accessiBe, Weglot, Global-e
 3. **Catalog & Pricing Intelligence (Shopify `/products.json` + `/meta.json`)**
-   - `productSampleCount` (up to 250 sampled products), `publishedProductsCount` (exact store count when exposed), `priceMin`, `priceAvg`, `priceMax`, `currency`, `inStockRatio`, `topVendors`, `topProductTypes`, and `latestProductUpdatedAt`.
+   - `productSampleCount` (up to `maxCatalogProducts`, default 1,000, read in pages of 250), `catalogTruncated` (`true` when the store has more products than were sampled), `publishedProductsCount` (as reported by `/meta.json`; Shopify caps it at 25001 for very large catalogs), `priceMin`, `priceAvg`, `priceMax`, `inStockRatio`, `topVendors`, `topProductTypes`, and `latestProductUpdatedAt`.
+   - **Currency labels:** Shopify Markets converts `/products.json` prices into the visitor's market currency. Prices are labelled with the currency they are actually in (`priceCurrency` / `catalog.currency`, from `Shopify.currency.active`), next to the shop's base currency (`currency` / `catalog.storeCurrency`, from `/meta.json`); `catalog.currencyConverted` and `catalog.currencyRate` show a conversion.
+   - `catalog.status` tells why there is no catalog: `disabled` (the store does not expose `/products.json`) or `failed` (timeout, throttling or a 5xx after one retry).
 4. **Shopify Plus, Hydrogen, Markets & Checkout Signals (passive, zero extra requests)**
    - `isShopifyPlus` + `shopifyPlusConfidence` (`none` / `low` / `medium` / `high`), `isHydrogenHeadless`, `hasShopifyMarkets`, `hasCheckoutExtensibility`, `detectedCurrencies`, and `platformSignals` (the raw evidence behind each flag, e.g. `markets:localization-form`, `hydrogen:oxygen-header`).
    - Conservative by design: Plus needs at least two evidence points (a single weak hint stays `low` and does **not** set the flag); Hydrogen needs a Hydrogen/Oxygen marker or Remix + Storefront API together; Markets needs a localization form, market URL prefix, non-1.0 currency rate, 2+ hreflang locales or 2+ currencies.
@@ -64,6 +68,7 @@ For every store domain or URL, the Actor returns structured intelligence across 
 | --- | --- | --- | --- |
 | `domains` | `string[]` (required) | `["allbirds.com", "brooklinen.com", "colourpop.com"]` | Store domains or full URLs to analyze. Duplicates are automatically removed. |
 | `checkCatalog` | `boolean` | `true` | Fetch `/products.json`, `/meta.json` and a bounded set of `/sitemap.xml` files on Shopify stores for catalog pricing, stock metrics and sitemap catalog velocity. |
+| `maxCatalogProducts` | `integer` (`50–5000`) | `1000` | Most products sampled per store from `/products.json?limit=250&page=N`. `catalogTruncated` flags stores with more products. |
 | `extractContacts` | `boolean` | `true` | Visit up to 3 high-signal contact/legal pages (hard cap: 4 HTML pages per store). |
 | `verifyEmailMx` | `boolean` | `true` | Verify discovered email domains and store domains via live DNS MX lookups. |
 | `maxConcurrency` | `integer` (`1–20`) | `5` | Number of stores analyzed in parallel. Lowered automatically if the run memory cannot hold that many stores safely (13 at the default 1,024 MB). |
@@ -73,6 +78,7 @@ For every store domain or URL, the Actor returns structured intelligence across 
 
 - **Defaults:** 1,024 MB memory and a 60-minute timeout. They are sized for lists of 200+ stores, and the minimum allowed memory is 512 MB.
 - **Bounded memory:** each page is reduced to its fields as soon as it arrives. The Node.js heap is capped to the run memory, and concurrency is limited to what the memory can hold. In a 225-store test with every page at the 2 MB size cap, peak memory stayed at about a third of the default.
+- **Large homepages:** homepages up to 8 MB are analyzed (big brands' Shopify homepages reach 5.6 MB). Scripts and styles are stripped before the page is parsed, so in a stress test with 5 stores of 5.6 MB each in flight, peak memory stayed under 400 MB.
 - **Long lists:** shortly before the timeout the run stops cleanly and saves its progress. Resurrect it, or raise the timeout, to continue. Stores already billed are never charged again.
 
 ---
@@ -106,6 +112,7 @@ For every store domain or URL, the Actor returns structured intelligence across 
   "title": "Allbirds: Comfortable, Sustainable Shoes & Apparel",
   "language": "en-US",
   "currency": "USD",
+  "priceCurrency": "USD",
   "country": "US",
   "appCount": 10,
   "apps": [
@@ -121,16 +128,24 @@ For every store domain or URL, the Actor returns structured intelligence across 
     "Triple Whale"
   ],
   "pixels": ["Elevar", "Google Tag Manager", "Triple Whale"],
+  "pixelIds": {},
   "payments": ["Amazon Pay", "Apple Pay", "Shop Pay"],
   "catalog": {
     "checked": true,
     "accessible": true,
-    "productSampleCount": 250,
+    "status": "ok",
+    "errorCode": null,
+    "productSampleCount": 321,
     "publishedProductsCount": 321,
+    "catalogTruncated": false,
+    "pagesFetched": 2,
     "priceMin": 11.95,
     "priceAvg": 85.93,
     "priceMax": 467.75,
     "currency": "USD",
+    "storeCurrency": "USD",
+    "currencyConverted": false,
+    "currencyRate": 1,
     "inStockRatio": 0.98,
     "topVendors": ["Allbirds"],
     "topProductTypes": ["Shoes", "Socks", "Apparel", "Gift Cards"],
@@ -174,8 +189,10 @@ Dataset views (also linked from the Output tab and usable as `?view=` on the dat
 | Column | Description |
 | --- | --- |
 | `platform` / `themeName` | Detected e-commerce engine and active Shopify theme |
+| `status` | `ok` (billed), `error`, `password_protected` or `store_closed` (all free) |
 | `apps` / `pixels` / `payments` | Installed apps, ad/attribution pixels, and payment/BNPL gateways |
-| `productSampleCount` / `priceAvg` / `inStockRatio` | Catalog breadth, average SKU price, and live inventory availability |
+| `pixelIds` | Configured IDs per pixel (Meta, TikTok, GA4 `G-`, Google Ads `AW-`, Pinterest, Microsoft UET, Reddit) |
+| `productSampleCount` / `catalogTruncated` / `priceAvg` / `priceCurrency` / `inStockRatio` | Catalog sample size and whether the store has more, average SKU price and the currency it is in, live inventory availability |
 | `sitemapProductCount` / `sitemapCollectionCount` / `newestCollectionAt` | Full-catalog size from sitemaps and freshness of the newest collection (`null` if unavailable) |
 | `isShopifyPlus` / `isHydrogenHeadless` / `hasShopifyMarkets` / `hasCheckoutExtensibility` | Shopify Plus, headless Hydrogen, Markets multi-currency and Checkout Extensibility signals (`platformSignals` lists the evidence) |
 | `primaryEmail` / `domainMxValid` / `emailProvider` | Best contact email with DNS MX validity and detected mail provider |
@@ -193,6 +210,7 @@ This Actor uses transparent **Apify Pay-per-Event (PPE)** billing — no monthly
 
 - **Sitemap, Plus/Hydrogen/Markets signals and 2026 app detection are included** in the same per-store price — no new events.
 - **Zero charge on failures:** Unreachable domains, DNS errors, HTTP 4xx/5xx blocks, bot challenges, empty or non-HTML pages, or invalid URLs are logged with `status: "error"` at **$0.00**.
+- **Zero charge on locked or closed shops:** Shopify password pages (including "Opening soon" pages) are delivered with `status: "password_protected"`, and closed or unavailable stores (HTTP 402 "Store unavailable", Shopify's unavailable-shop page) with `status: "store_closed"`, both at **$0.00** and with `billable: false`.
 - **No double billing:** `https://`, `www.`, and path variants of the same store count once. Progress (`RUN_STATE`) is saved to the key-value store right after every charge, and each charge carries a per-run, per-store idempotency key, so a crashed, aborted, timed-out or migrated run that you **Resurrect** skips every store it already billed and never writes its row twice.
 - **Cumulative run summary:** the `OUTPUT` record is written at start, during the run, on abort, migration and shortly before the run timeout, and always reports totals for the whole run (including resurrected segments): processed, succeeded, failed and charged stores.
 - **Strict budget control:** Set `maxTotalChargeUsd` on any run; the Actor automatically monitors remaining budget (`eventChargeLimitReached`) and stops cleanly without overcharging.
@@ -231,7 +249,7 @@ Add the Apify MCP server to your MCP client configuration (Claude Desktop, Curso
 ## Security & Reliability
 
 - **Deterministic high-throughput pipeline:** Maintained signature engine with bounded timeouts, concurrent HTTP/HTTPS analysis, and predictable per-store billing.
-- **Hardened SSRF protection:** Validates URL schemes (`http`/`https` only), resolves and verifies all DNS A/AAAA records against private, loopback, link-local, CGNAT, multicast, and cloud metadata IPv4/IPv6 ranges before every request and across every redirect hop (max 5 redirects), pins sockets to verified IPs, and caps response bodies at 2 MB (sitemap probes use tighter 1 MB / 3 MB caps, same-host validation and a hard child-sitemap limit).
+- **Hardened SSRF protection:** Validates URL schemes (`http`/`https` only), resolves and verifies all DNS A/AAAA records against private, loopback, link-local, CGNAT, multicast, and cloud metadata IPv4/IPv6 ranges before every request and across every redirect hop (max 5 redirects), pins sockets to verified IPs, and caps response bodies (8 MB homepages, 4 MB contact pages and `/products.json` pages, 2 MB otherwise; sitemap probes use 1 MB / 3 MB caps, same-host validation and a hard child-sitemap limit).
 
 ---
 

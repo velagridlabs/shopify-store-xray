@@ -9,7 +9,8 @@
   },
   "scripts": {
     "start": "sh start.sh",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "stress": "node --max-old-space-size=614 scripts/stress_memory.mjs"
   },
   "author": "VelaGrid Labs",
   "license": "ISC",

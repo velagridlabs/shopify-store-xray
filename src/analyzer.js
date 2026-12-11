@@ -11,6 +11,22 @@ import {
 } from './email_mx.js';
 
 const MAX_CONTACT_PAGES = 3; // Plus 1 homepage = hard cap of 4 HTML pages per store
+/**
+ * Homepage byte cap. Real Shopify homepages reach 5.6 MB (2026-12-09 field benchmark: 9 of 155
+ * stores, 5 of 30 top-100k brands, exceeded the old 2 MB cap). The page is reduced to plain fields
+ * in one synchronous step, scripts and styles are stripped before the DOM is built, and the DOM
+ * input is bounded by MAX_DOM_HTML_CHARS, so a large page costs a short spike, not a resident DOM.
+ */
+export const MAX_HOMEPAGE_BYTES = 8 * 1024 * 1024;
+/** Contact and legal pages (3 per store, fetched in parallel; best-effort). */
+export const MAX_CONTACT_PAGE_BYTES = 4 * 1024 * 1024;
+/**
+ * Most HTML handed to cheerio after stripping scripts, styles and SVG (the largest stripped
+ * homepage in the benchmark was 2.4 MB). A cheerio DOM costs about 20-25x its input, so a longer
+ * document keeps its head (title, meta) and its tail (footer: contacts, socials, policy links).
+ */
+export const MAX_DOM_HTML_CHARS = 3 * 1024 * 1024;
+const DOM_HEAD_CHARS = 1024 * 1024;
 const MAX_EMAILS = 50; // Bounds MX lookups and keeps dataset items far below the 9 MB limit
 const MAX_HREF_LENGTH = 2048;
 const MAX_NESTING_DEPTH = 5000;
@@ -76,12 +92,29 @@ export function stripHeavyMarkup(html) {
 }
 
 /**
+ * Keep the head and the tail of an over-long document (see MAX_DOM_HTML_CHARS). The cut points
+ * move to a tag boundary so no element is split in the middle of its start tag.
+ * @param {string} html
+ * @param {number} [maxChars]
+ * @returns {string}
+ */
+export function boundDomInput(html, maxChars = MAX_DOM_HTML_CHARS) {
+    if (typeof html !== 'string' || html.length <= maxChars) return html;
+    const headChars = Math.min(DOM_HEAD_CHARS, Math.floor(maxChars / 3));
+    let headEnd = html.lastIndexOf('>', headChars);
+    if (headEnd === -1) headEnd = headChars;
+    let tailStart = html.indexOf('<', html.length - (maxChars - headChars));
+    if (tailStart === -1) tailStart = html.length - (maxChars - headChars);
+    return `${html.slice(0, headEnd + 1)} ${html.slice(tailStart)}`;
+}
+
+/**
  * cheerio's HTML parser is quadratic on pathologically deep block nesting and blocks the
  * event loop for minutes, so reject such documents before parsing.
  * @param {string} html
  */
 function loadHtml(rawHtml) {
-    const html = stripHeavyMarkup(rawHtml);
+    const html = boundDomInput(stripHeavyMarkup(rawHtml));
     const blockTag = /<(\/?)(?:div|section|article|aside|nav|main|header|footer|ul|ol|blockquote|center|figure|form|details|dl|menu|fieldset|address)(?![a-z0-9-])/gi;
     let depth = 0;
     let match;
@@ -362,40 +395,16 @@ export function extractPhones($, jsonLdObjects = [], visibleText = undefined) {
 }
 
 /**
- * Compute catalog pricing, stock availability, vendor, product-type, and freshness metrics
- * from a Shopify `/products.json` products array.
- *
- * @param {any[]} products
- * @param {string | null} [currency]
- * @returns {{
- *   productSampleCount: number,
- *   priceMin: number | null,
- *   priceAvg: number | null,
- *   priceMax: number | null,
- *   currency: string | null,
- *   inStockRatio: number | null,
- *   topVendors: string[],
- *   topProductTypes: string[],
- *   latestProductUpdatedAt: string | null,
- * }}
+ * Streaming catalog statistics: products are added page by page and only running totals are
+ * kept, so a 1,000-product sample never holds more than one parsed `/products.json` page.
  */
-export function calculateCatalogMetrics(products, currency = null) {
-    if (!Array.isArray(products) || products.length === 0) {
-        return {
-            productSampleCount: 0,
-            priceMin: null,
-            priceAvg: null,
-            priceMax: null,
-            currency: currency || null,
-            inStockRatio: null,
-            topVendors: [],
-            topProductTypes: [],
-            latestProductUpdatedAt: null,
-        };
-    }
-
-    const positivePrices = [];
-    const zeroPrices = [];
+export function createCatalogAccumulator() {
+    let productCount = 0;
+    let positiveCount = 0;
+    let positiveSum = 0;
+    let positiveMin = Infinity;
+    let positiveMax = -Infinity;
+    let zeroCount = 0;
     let productsWithAvailability = 0;
     let inStockProducts = 0;
     /** @type {Map<string, number>} */
@@ -405,8 +414,9 @@ export function calculateCatalogMetrics(products, currency = null) {
     let latestTs = -Infinity;
     let latestIso = null;
 
-    for (const product of products) {
-        if (!product || typeof product !== 'object') continue;
+    const addProduct = (product) => {
+        productCount += 1;
+        if (!product || typeof product !== 'object') return;
 
         if (typeof product.vendor === 'string' && product.vendor.trim()) {
             const v = product.vendor.trim().slice(0, 200);
@@ -436,8 +446,14 @@ export function calculateCatalogMetrics(products, currency = null) {
 
             const rawPrice = Number.parseFloat(variant.price);
             if (Number.isFinite(rawPrice)) {
-                if (rawPrice > 0) positivePrices.push(rawPrice);
-                else if (rawPrice === 0) zeroPrices.push(0);
+                if (rawPrice > 0) {
+                    positiveCount += 1;
+                    positiveSum += rawPrice;
+                    if (rawPrice < positiveMin) positiveMin = rawPrice;
+                    if (rawPrice > positiveMax) positiveMax = rawPrice;
+                } else if (rawPrice === 0) {
+                    zeroCount += 1;
+                }
             }
 
             if (typeof variant.available === 'boolean') {
@@ -450,26 +466,7 @@ export function calculateCatalogMetrics(products, currency = null) {
             productsWithAvailability += 1;
             if (anyAvailable) inStockProducts += 1;
         }
-    }
-
-    const prices = positivePrices.length > 0 ? positivePrices : zeroPrices;
-    let priceMin = null;
-    let priceAvg = null;
-    let priceMax = null;
-
-    if (prices.length > 0) {
-        let min = Infinity;
-        let max = -Infinity;
-        let sum = 0;
-        for (const p of prices) {
-            if (p < min) min = p;
-            if (p > max) max = p;
-            sum += p;
-        }
-        priceMin = Number(min.toFixed(2));
-        priceMax = Number(max.toFixed(2));
-        priceAvg = Number((sum / prices.length).toFixed(2));
-    }
+    };
 
     const topN = (map, n = 5) =>
         Array.from(map.entries())
@@ -477,21 +474,213 @@ export function calculateCatalogMetrics(products, currency = null) {
             .slice(0, n)
             .map(([name]) => name);
 
-    const inStockRatio =
-        productsWithAvailability > 0
-            ? Number((inStockProducts / productsWithAvailability).toFixed(4))
-            : null;
-
     return {
-        productSampleCount: products.length,
-        priceMin,
-        priceAvg,
-        priceMax,
-        currency: currency || null,
-        inStockRatio,
-        topVendors: topN(vendorCounts, 5),
-        topProductTypes: topN(typeCounts, 5),
-        latestProductUpdatedAt: latestIso,
+        /** @param {any[]} products */
+        add(products) {
+            if (!Array.isArray(products)) return;
+            for (const product of products) addProduct(product);
+        },
+        get productCount() {
+            return productCount;
+        },
+        /** @param {string | null} [currency] */
+        finish(currency = null) {
+            let priceMin = null;
+            let priceAvg = null;
+            let priceMax = null;
+            if (positiveCount > 0) {
+                priceMin = Number(positiveMin.toFixed(2));
+                priceMax = Number(positiveMax.toFixed(2));
+                priceAvg = Number((positiveSum / positiveCount).toFixed(2));
+            } else if (zeroCount > 0) {
+                // Only free variants: report 0 rather than nothing
+                priceMin = 0;
+                priceAvg = 0;
+                priceMax = 0;
+            }
+            return {
+                productSampleCount: productCount,
+                priceMin,
+                priceAvg,
+                priceMax,
+                currency: currency || null,
+                inStockRatio:
+                    productsWithAvailability > 0
+                        ? Number((inStockProducts / productsWithAvailability).toFixed(4))
+                        : null,
+                topVendors: topN(vendorCounts, 5),
+                topProductTypes: topN(typeCounts, 5),
+                latestProductUpdatedAt: latestIso,
+            };
+        },
+    };
+}
+
+/**
+ * Compute catalog pricing, stock availability, vendor, product-type, and freshness metrics
+ * from a Shopify `/products.json` products array.
+ *
+ * @param {any[]} products
+ * @param {string | null} [currency]
+ * @returns {{
+ *   productSampleCount: number,
+ *   priceMin: number | null,
+ *   priceAvg: number | null,
+ *   priceMax: number | null,
+ *   currency: string | null,
+ *   inStockRatio: number | null,
+ *   topVendors: string[],
+ *   topProductTypes: string[],
+ *   latestProductUpdatedAt: string | null,
+ * }}
+ */
+export function calculateCatalogMetrics(products, currency = null) {
+    const acc = createCatalogAccumulator();
+    if (Array.isArray(products)) acc.add(products);
+    return acc.finish(currency);
+}
+
+/** Products per `/products.json` page (Shopify's maximum). */
+export const CATALOG_PAGE_SIZE = 250;
+/** Default catalog sample: up to 4 pages of 250. Configurable with the `maxCatalogProducts` input. */
+export const DEFAULT_MAX_CATALOG_PRODUCTS = 1000;
+export const MAX_CATALOG_PRODUCTS = 5000;
+/**
+ * Smaller page sizes tried when a 250-product page exceeds the per-page byte cap (stores with
+ * long product descriptions). Each size divides the previous one, so the page number stays exact
+ * at any offset already reached.
+ */
+export const CATALOG_PAGE_SIZES = [CATALOG_PAGE_SIZE, 50, 25];
+/** Byte cap of one `/products.json` page: bounds the download and the parsed objects it becomes. */
+export const MAX_CATALOG_PAGE_BYTES = 4 * 1024 * 1024;
+/** Hard cap on catalog requests per store (pages, smaller-page retries and transient retries). */
+export const MAX_CATALOG_REQUESTS = 24;
+const CATALOG_RETRY_DELAY_MS = 1000;
+
+const TRANSIENT_HTTP = new Set([408, 425, 429, 500, 502, 503, 504]);
+const TRANSIENT_ERROR_CODES = new Set(['TIMEOUT', 'ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'EAI_AGAIN', 'ECONNREFUSED']);
+
+/**
+ * Fetch a catalog sample from `/products.json?limit=250&page=N`, page by page, up to
+ * `maxProducts` products. Nothing is truncated silently: `truncated` says whether the store has
+ * more products than were sampled, and `status` separates an endpoint the store has disabled
+ * from a fetch that failed.
+ *
+ * @param {{
+ *   origin: string,
+ *   fetchFn: Function,
+ *   timeoutMs: number,
+ *   maxProducts?: number,
+ *   retryDelayMs?: number,
+ * }} options
+ * @returns {Promise<{
+ *   status: 'ok' | 'disabled' | 'failed',
+ *   accumulator: ReturnType<typeof createCatalogAccumulator>,
+ *   productCount: number,
+ *   pagesFetched: number,
+ *   pageSize: number,
+ *   reachedEnd: boolean,
+ *   reachedCap: boolean,
+ *   errorCode: string | null,
+ *   httpStatus: number | null,
+ * }>}
+ */
+export async function fetchCatalogSample({
+    origin,
+    fetchFn,
+    timeoutMs,
+    maxProducts = DEFAULT_MAX_CATALOG_PRODUCTS,
+    retryDelayMs = CATALOG_RETRY_DELAY_MS,
+}) {
+    const accumulator = createCatalogAccumulator();
+    const cap = Math.max(1, Math.min(MAX_CATALOG_PRODUCTS, Math.trunc(maxProducts) || DEFAULT_MAX_CATALOG_PRODUCTS));
+    let sizeIndex = 0;
+    let requests = 0;
+    let pagesFetched = 0;
+    let reachedEnd = false;
+    let errorCode = null;
+    let httpStatus = null;
+    /** @type {'ok' | 'disabled' | 'failed'} */
+    let status = 'failed';
+    let retried = false;
+
+    while (accumulator.productCount < cap && requests < MAX_CATALOG_REQUESTS) {
+        const size = CATALOG_PAGE_SIZES[sizeIndex];
+        const offset = accumulator.productCount;
+        const page = Math.floor(offset / size) + 1;
+        const url = `${origin}/products.json?limit=${size}${page > 1 ? `&page=${page}` : ''}`;
+        requests += 1;
+
+        let res = null;
+        let failure = null;
+        try {
+            res = await fetchFn(url, {
+                timeoutMs,
+                accept: 'application/json,text/plain,*/*',
+                maxBodyBytes: MAX_CATALOG_PAGE_BYTES,
+            });
+        } catch (err) {
+            failure = err;
+        }
+
+        if (failure?.code === 'BODY_TOO_LARGE') {
+            if (sizeIndex < CATALOG_PAGE_SIZES.length - 1) {
+                sizeIndex += 1;
+                continue;
+            }
+            errorCode = 'BODY_TOO_LARGE';
+            break;
+        }
+
+        const transient = failure
+            ? TRANSIENT_ERROR_CODES.has(failure.code) || !(failure instanceof SSRFError)
+            : TRANSIENT_HTTP.has(res.statusCode);
+        if (transient && !retried) {
+            // One retry per sample for a timeout, reset or 429/5xx (Shopify throttles bursts)
+            retried = true;
+            if (retryDelayMs > 0) await new Promise((r) => setTimeout(r, retryDelayMs));
+            continue;
+        }
+        if (failure) {
+            errorCode = failure.code || 'FETCH_ERROR';
+            break;
+        }
+
+        httpStatus = res.statusCode;
+        const json = res.statusCode === 200 ? safeJsonParse(res.body) : null;
+        res = null;
+        if (!json || !Array.isArray(json.products)) {
+            if (pagesFetched === 0) {
+                // 401/403/404 or an HTML page: the store does not expose its catalog. 429/5xx: failed.
+                status = TRANSIENT_HTTP.has(httpStatus) ? 'failed' : 'disabled';
+                errorCode = httpStatus === 200 ? 'NOT_JSON' : `HTTP_${httpStatus}`;
+                return { status, accumulator, productCount: 0, pagesFetched, pageSize: size, reachedEnd: false, reachedCap: false, errorCode, httpStatus };
+            }
+            errorCode = httpStatus === 200 ? 'NOT_JSON' : `HTTP_${httpStatus}`;
+            break;
+        }
+
+        pagesFetched += 1;
+        status = 'ok';
+        const products = json.products;
+        accumulator.add(products.slice(0, cap - offset));
+        if (products.length < size) {
+            reachedEnd = true;
+            break;
+        }
+    }
+
+    if (pagesFetched === 0 && status !== 'disabled') status = 'failed';
+    return {
+        status,
+        accumulator,
+        productCount: accumulator.productCount,
+        pagesFetched,
+        pageSize: CATALOG_PAGE_SIZES[sizeIndex],
+        reachedEnd,
+        reachedCap: !reachedEnd && accumulator.productCount >= cap,
+        errorCode,
+        httpStatus,
     };
 }
 
@@ -617,11 +806,14 @@ function safeJsonParse(text) {
  * @param {boolean} withContactUrls
  */
 export function extractHomepageFields(html, home, finalDomain, withContactUrls = true) {
-    const $ = loadHtml(html);
-    const jsonLdObjects = extractJsonLdObjects($);
-    // Platform & 90+ Apps / Pixels / Payments, theme and Shopify signals run on the raw HTML
+    // Raw-HTML detectors first: platform, 100+ apps, pixels (incl. Shopify's webPixelsConfigList
+    // and pixel IDs), payments, theme, currency and Shopify signals all read inline scripts, which
+    // loadHtml() strips before cheerio builds its DOM.
     const tech = detectTechnologies(html, home.headers);
     const shopifyMeta = extractShopifyMetadata(html);
+    const shopifySignals = detectShopifySignals(html, home.headers);
+    const $ = loadHtml(html);
+    const jsonLdObjects = extractJsonLdObjects($);
     const visibleText = getSpacedVisibleText($);
     return {
         title: clip($('title').first().text(), 500),
@@ -637,7 +829,7 @@ export function extractHomepageFields(html, home, finalDomain, withContactUrls =
         tech,
         shopifyMeta,
         // Used only when the store turns out to be Shopify (possibly after the catalog probe)
-        shopifySignals: detectShopifySignals(html, home.headers),
+        shopifySignals,
         fallbackCurrency: shopifyMeta.currency ? null : extractFallbackCurrency($, jsonLdObjects),
         ogSiteName: clip($('meta[property="og:site_name"]').attr('content'), 200),
         socials: extractSocialLinks($, jsonLdObjects),
@@ -677,6 +869,7 @@ function createErrorResult({ rawDomain, domain, url, err, httpStatus = null, sta
         domain,
         url,
         status: 'error',
+        billable: false,
         error: err instanceof Error ? err.message : String(err),
         errorCode: (err && typeof err === 'object' && 'code' in err && err.code) || 'ANALYZE_ERROR',
         httpStatus,
@@ -699,20 +892,29 @@ function createErrorResult({ rawDomain, domain, url, err, httpStatus = null, sta
         language: null,
         currency: null,
         country: null,
+        priceCurrency: null,
         appCount: 0,
         apps: [],
         pixels: [],
+        pixelIds: {},
         payments: [],
         appsByCategory: {},
         catalog: {
             checked: false,
             accessible: false,
+            status: 'not_checked',
+            errorCode: null,
             productSampleCount: null,
             publishedProductsCount: null,
+            catalogTruncated: null,
+            pagesFetched: 0,
             priceMin: null,
             priceAvg: null,
             priceMax: null,
             currency: null,
+            storeCurrency: null,
+            currencyConverted: null,
+            currencyRate: null,
             inStockRatio: null,
             topVendors: [],
             topProductTypes: [],
@@ -722,6 +924,7 @@ function createErrorResult({ rawDomain, domain, url, err, httpStatus = null, sta
             newestCollectionAt: null,
         },
         productSampleCount: null,
+        catalogTruncated: null,
         sitemapProductCount: null,
         sitemapCollectionCount: null,
         newestCollectionAt: null,
@@ -741,6 +944,101 @@ function createErrorResult({ rawDomain, domain, url, err, httpStatus = null, sta
         analyzedAt: new Date().toISOString(),
         elapsedMs: Date.now() - startedAt,
     };
+}
+
+const PASSWORD_FORM = /<form\b[^>]{0,500}?\baction\s*=\s*["']?(?:https?:\/\/[^"'\s>\/]{1,253})?\/password\/?(?=["'\s>?])/i;
+const PASSWORD_BODY_CLASS = /<body\b[^>]{0,500}?\bclass\s*=\s*["'][^"']{0,300}?\btemplate-password\b/i;
+/** ShopifyAnalytics page meta of the password template (`"pageType":"password"`). */
+const PASSWORD_PAGE_TYPE = /["']pageType["']\s{0,5}:\s{0,5}["']password["']/;
+const PASSWORD_PHRASES = /This (?:store|shop) is password protected|Enter (?:store )?using password|Enter store password/i;
+const CLOSED_PHRASES = /This (?:store|shop) is (?:currently )?unavailable|Sorry, this shop is currently unavailable|class\s*=\s*["'][^"']{0,100}\bshop-not-found\b|Only one step left!/i;
+const CLOSED_TITLE = /<title[^>]{0,200}>\s{0,50}(?:Store unavailable|This store is unavailable|Opening soon|Coming soon)\b/i;
+const SHOPIFY_EVIDENCE = /cdn\.shopify\.com|shopify|myshopify\.com/i;
+
+/**
+ * Classify a Shopify storefront that is not open to the public: a password page (also used for
+ * "Opening soon" pages) or a closed, frozen or unavailable store. Such stores are delivered as
+ * free rows with `status: "password_protected"` or `"store_closed"` and never billed.
+ *
+ * Detection is deliberately narrow so a live store is never withheld: a password page needs the
+ * `/password` URL Shopify redirects to, the `template-password` body class, the storefront
+ * password form (posting to `/password`) or Shopify's `"pageType":"password"` page meta; a closed store needs HTTP 402 (Shopify's "Store
+ * unavailable") or Shopify's unavailable-shop page.
+ *
+ * @param {{ statusCode: number, finalUrl?: string, headers?: Record<string, any>, body?: string }} res
+ * @returns {{ status: 'password_protected' | 'store_closed', code: string, message: string } | null}
+ */
+export function detectStorefrontGate(res) {
+    const statusCode = res?.statusCode;
+    const body = typeof res?.body === 'string' ? res.body : '';
+    let path = '';
+    try {
+        path = new URL(res.finalUrl).pathname;
+    } catch {
+        // Unknown final URL
+    }
+    const closed = {
+        status: 'store_closed',
+        code: 'STORE_CLOSED',
+        message: 'The store is closed or unavailable (not billed)',
+    };
+    if (statusCode === 402) return closed;
+
+    // Every pattern is anchored on a literal with bounded repetition: linear on any page size
+    const head = body;
+    const shopify = SHOPIFY_EVIDENCE.test(head) || Object.keys(res?.headers || {}).some((h) => /^x-shop(?:id|ify)/i.test(h));
+
+    if (statusCode === 200 || statusCode === 203) {
+        const passwordUrl = /^\/password\/?$/i.test(path);
+        if (passwordUrl || PASSWORD_BODY_CLASS.test(head) || PASSWORD_FORM.test(head) || PASSWORD_PAGE_TYPE.test(head)) {
+            return {
+                status: 'password_protected',
+                code: 'PASSWORD_PROTECTED',
+                message: 'The store is password protected (not billed)',
+            };
+        }
+        if (shopify && CLOSED_TITLE.test(head) && !head.includes('/products/')) return closed;
+        if (shopify && PASSWORD_PHRASES.test(head) && !head.includes('/products/')) {
+            return {
+                status: 'password_protected',
+                code: 'PASSWORD_PROTECTED',
+                message: 'The store is password protected (not billed)',
+            };
+        }
+        return null;
+    }
+
+    if ([403, 404, 410, 423, 503].includes(statusCode) && shopify && (CLOSED_PHRASES.test(head) || CLOSED_TITLE.test(head))) {
+        return closed;
+    }
+    return null;
+}
+
+/**
+ * Free row for a password-protected or closed store, with the little the gate page tells.
+ */
+function createGatedResult({ rawDomain, domain, res, gate, startedAt }) {
+    const row = createErrorResult({
+        rawDomain,
+        domain,
+        url: res.finalUrl,
+        err: Object.assign(new Error(gate.message), { code: gate.code }),
+        httpStatus: res.statusCode,
+        startedAt,
+    });
+    row.status = gate.status;
+    const body = typeof res.body === 'string' ? res.body : '';
+    const meta = extractShopifyMetadata(body.length > 1_000_000 ? body.slice(0, 1_000_000) : body);
+    const isShopify = SHOPIFY_EVIDENCE.test(body.slice(0, 200_000)) || Boolean(meta.myshopifyDomain || meta.themeName);
+    row.platform = isShopify ? 'Shopify' : null;
+    row.isShopify = isShopify;
+    row.myshopifyDomain = meta.myshopifyDomain;
+    row.themeName = clip(meta.themeName, 200);
+    row.themeId = meta.themeId;
+    row.currency = meta.currency;
+    row.country = meta.country;
+    row.billable = false;
+    return row;
 }
 
 /**
@@ -781,6 +1079,7 @@ function getHomepageProblem(res) {
  *   extractContacts?: boolean,
  *   verifyEmailMx?: boolean,
  *   requestTimeoutMs?: number,
+ *   maxCatalogProducts?: number,
  *   fetchFn?: typeof safeFetch,
  *   verifyMxFn?: typeof verifyDomainMx,
  * }} [options]
@@ -806,6 +1105,7 @@ async function runAnalysis(rawDomain, options, startedAt) {
     const extractContacts = options.extractContacts !== false;
     const verifyEmailMx = options.verifyEmailMx !== false;
     const requestTimeoutMs = options.requestTimeoutMs ?? 12000;
+    const maxCatalogProducts = options.maxCatalogProducts ?? DEFAULT_MAX_CATALOG_PRODUCTS;
     const fetchFn = options.fetchFn ?? safeFetch;
     const verifyMxFn = options.verifyMxFn ?? verifyDomainMx;
 
@@ -831,19 +1131,26 @@ async function runAnalysis(rawDomain, options, startedAt) {
     // Step 1: Fetch Homepage (Page 1 of max 4)
     let homeRes;
     try {
-        homeRes = await fetchFn(originUrl, { timeoutMs: requestTimeoutMs });
+        homeRes = await fetchFn(originUrl, { timeoutMs: requestTimeoutMs, maxBodyBytes: MAX_HOMEPAGE_BYTES });
     } catch (err) {
         // Never fallback on SSRF violations; only fallback https -> http for bare domain network/TLS errors
         if (!hasExplicitScheme && !(err instanceof SSRFError) && originUrl.startsWith('https://')) {
             try {
                 const httpOrigin = originUrl.replace(/^https:\/\//, 'http://');
-                homeRes = await fetchFn(httpOrigin, { timeoutMs: requestTimeoutMs });
+                homeRes = await fetchFn(httpOrigin, { timeoutMs: requestTimeoutMs, maxBodyBytes: MAX_HOMEPAGE_BYTES });
             } catch (httpErr) {
                 return buildErrorResult(httpErr);
             }
         } else {
             return buildErrorResult(err);
         }
+    }
+
+    // Password pages and closed stores are free rows, never billed (checked before any other
+    // request is made for the store)
+    const gate = detectStorefrontGate(homeRes);
+    if (gate) {
+        return createGatedResult({ rawDomain, domain: normalizedDomain, res: homeRes, gate, startedAt });
     }
 
     const problem = getHomepageProblem(homeRes);
@@ -906,16 +1213,23 @@ async function runAnalysis(rawDomain, options, startedAt) {
     };
     mergeEmails(page.emails);
 
-    // Step 2: Shopify Catalog (/products.json?limit=250 + /meta.json)
+    // Step 2: Shopify Catalog (/products.json?limit=250&page=N + /meta.json)
     const catalog = {
         checked: false,
         accessible: false,
+        status: 'not_checked',
+        errorCode: null,
         productSampleCount: null,
         publishedProductsCount: null,
+        catalogTruncated: null,
+        pagesFetched: 0,
         priceMin: null,
         priceAvg: null,
         priceMax: null,
-        currency: currency || null,
+        currency: null,
+        storeCurrency: null,
+        currencyConverted: null,
+        currencyRate: null,
         inStockRatio: null,
         topVendors: [],
         topProductTypes: [],
@@ -924,47 +1238,29 @@ async function runAnalysis(rawDomain, options, startedAt) {
         sitemapCollectionCount: null,
         newestCollectionAt: null,
     };
+    /** Base currency of the shop from /meta.json (prices may be shown in another one). */
+    let baseCurrency = null;
 
     const shouldProbeCatalog = checkCatalog && (isShopify || platform === 'Unknown');
     const catalogPromise = shouldProbeCatalog
         ? (async () => {
               catalog.checked = true;
-              const jsonHeaders = { accept: 'application/json,text/plain,*/*' };
-
-              const fetchProducts = async () => {
-                  try {
-                      return await fetchFn(`${finalOrigin}/products.json?limit=250`, {
-                          timeoutMs: requestTimeoutMs,
-                          ...jsonHeaders,
-                      });
-                  } catch (err) {
-                      // If 250 products exceeds our 2 MB SSRF/DoS cap, cleanly fallback to limit=50
-                      if (err instanceof SSRFError && err.code === 'BODY_TOO_LARGE') {
-                          try {
-                              return await fetchFn(`${finalOrigin}/products.json?limit=50`, {
-                                  timeoutMs: requestTimeoutMs,
-                                  ...jsonHeaders,
-                              });
-                          } catch {
-                              return null;
-                          }
-                      }
-                      return null;
-                  }
-              };
 
               const fetchMeta = async () => {
                   try {
                       return await fetchFn(`${finalOrigin}/meta.json`, {
                           timeoutMs: Math.min(requestTimeoutMs, 8000),
-                          ...jsonHeaders,
+                          accept: 'application/json,text/plain,*/*',
                       });
                   } catch {
                       return null;
                   }
               };
 
-              const [productsRes, metaRes] = await Promise.all([fetchProducts(), fetchMeta()]);
+              const [sample, metaRes] = await Promise.all([
+                  fetchCatalogSample({ origin: finalOrigin, fetchFn, timeoutMs: requestTimeoutMs, maxProducts: maxCatalogProducts }),
+                  fetchMeta(),
+              ]);
 
               if (metaRes && metaRes.statusCode === 200) {
                   const metaJson = safeJsonParse(metaRes.body);
@@ -979,8 +1275,9 @@ async function runAnalysis(rawDomain, options, startedAt) {
                       if (typeof metaJson.name === 'string' && metaJson.name.trim()) {
                           shopName = clip(metaJson.name, 200);
                       }
-                      if (typeof metaJson.currency === 'string' && metaJson.currency.trim()) {
-                          currency = metaJson.currency.trim().toUpperCase().slice(0, 3);
+                      if (typeof metaJson.currency === 'string' && /^[A-Za-z]{3}$/.test(metaJson.currency.trim())) {
+                          baseCurrency = metaJson.currency.trim().toUpperCase();
+                          currency = baseCurrency;
                       }
                       if (typeof metaJson.country === 'string' && metaJson.country.trim()) {
                           country = metaJson.country.trim().toUpperCase().slice(0, 3);
@@ -994,25 +1291,30 @@ async function runAnalysis(rawDomain, options, startedAt) {
                   }
               }
 
-              if (productsRes && productsRes.statusCode === 200) {
-                  const productsJson = safeJsonParse(productsRes.body);
-                  if (productsJson && Array.isArray(productsJson.products)) {
-                      if (platform === 'Unknown') {
-                          platform = 'Shopify';
-                          isShopify = true;
-                      }
-                      const metrics = calculateCatalogMetrics(productsJson.products, currency);
-                      catalog.accessible = true;
-                      catalog.productSampleCount = metrics.productSampleCount;
-                      catalog.priceMin = metrics.priceMin;
-                      catalog.priceAvg = metrics.priceAvg;
-                      catalog.priceMax = metrics.priceMax;
-                      catalog.currency = metrics.currency || currency;
-                      catalog.inStockRatio = metrics.inStockRatio;
-                      catalog.topVendors = metrics.topVendors;
-                      catalog.topProductTypes = metrics.topProductTypes;
-                      catalog.latestProductUpdatedAt = metrics.latestProductUpdatedAt;
+              catalog.status = sample.status;
+              catalog.errorCode = sample.errorCode;
+              catalog.pagesFetched = sample.pagesFetched;
+              if (sample.status === 'ok') {
+                  if (platform === 'Unknown') {
+                      platform = 'Shopify';
+                      isShopify = true;
                   }
+                  const published = catalog.publishedProductsCount;
+                  const metrics = sample.accumulator.finish(null);
+                  catalog.accessible = true;
+                  catalog.productSampleCount = metrics.productSampleCount;
+                  // Honest truncation flag: the end of the catalog was reached, or /meta.json
+                  // confirms every published product is in the sample.
+                  catalog.catalogTruncated = sample.reachedEnd
+                      ? false
+                      : !(Number.isFinite(published) && published > 0 && published <= metrics.productSampleCount);
+                  catalog.priceMin = metrics.priceMin;
+                  catalog.priceAvg = metrics.priceAvg;
+                  catalog.priceMax = metrics.priceMax;
+                  catalog.inStockRatio = metrics.inStockRatio;
+                  catalog.topVendors = metrics.topVendors;
+                  catalog.topProductTypes = metrics.topProductTypes;
+                  catalog.latestProductUpdatedAt = metrics.latestProductUpdatedAt;
               }
           })()
         : Promise.resolve();
@@ -1044,6 +1346,7 @@ async function runAnalysis(rawDomain, options, startedAt) {
                       try {
                           res = await fetchFn(pageUrl, {
                               timeoutMs: Math.min(requestTimeoutMs, 10000),
+                              maxBodyBytes: MAX_CONTACT_PAGE_BYTES,
                           });
                       } catch {
                           return null; // Best-effort secondary contact page fetch
@@ -1068,6 +1371,23 @@ async function runAnalysis(rawDomain, options, startedAt) {
         : Promise.resolve();
 
     await Promise.all([catalogPromise, contactsPromise, sitemapPromise]);
+
+    // Currency labels. `/products.json` returns prices in the currency of the market Shopify picks
+    // for the visitor (Shopify Markets converts by visitor country), which the homepage of the same
+    // visit states as `Shopify.currency.active`; /meta.json gives the shop's base currency. Prices
+    // are labelled with the currency they are actually in, and a conversion is flagged.
+    const activeCurrency = shopifyMeta.currency;
+    const currencyRate = shopifyMeta.currencyRate ?? null;
+    const storeCurrency =
+        baseCurrency || (activeCurrency && (currencyRate === null || currencyRate === 1) ? activeCurrency : null) || page.fallbackCurrency || null;
+    const priceCurrency = activeCurrency || baseCurrency || page.fallbackCurrency || null;
+    catalog.currency = priceCurrency;
+    catalog.storeCurrency = storeCurrency;
+    catalog.currencyRate = currencyRate;
+    catalog.currencyConverted =
+        priceCurrency && storeCurrency
+            ? priceCurrency !== storeCurrency || (currencyRate !== null && currencyRate !== 1)
+            : null;
 
     // Step 4: Live DNS MX Verification (cached per domain, 3s timeout)
     const rawEmailList = sortEmails(Array.from(emailMap.values())).slice(0, MAX_EMAILS);
@@ -1143,6 +1463,7 @@ async function runAnalysis(rawDomain, options, startedAt) {
         domain: finalDomain,
         url: home.finalUrl,
         status: 'ok',
+        billable: true,
         error: null,
         errorCode: null,
         httpStatus: home.statusCode,
@@ -1166,14 +1487,17 @@ async function runAnalysis(rawDomain, options, startedAt) {
         metaDescription,
         language: language || shopifyMeta.locale || null,
         currency,
+        priceCurrency: catalog.accessible ? priceCurrency : null,
         country,
         appCount: tech.appCount,
         apps: tech.apps,
         pixels: tech.pixels,
+        pixelIds: tech.pixelIds,
         payments: tech.payments,
         appsByCategory: tech.appsByCategory,
         catalog,
         productSampleCount: catalog.productSampleCount,
+        catalogTruncated: catalog.catalogTruncated,
         sitemapProductCount: catalog.sitemapProductCount,
         sitemapCollectionCount: catalog.sitemapCollectionCount,
         newestCollectionAt: catalog.newestCollectionAt,

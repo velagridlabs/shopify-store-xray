@@ -551,6 +551,7 @@ export function executePinnedRequest(url, addresses, opts) {
             stream.on('end', () => {
                 if (settled) return;
                 const buffer = Buffer.concat(chunks, decodedBytes);
+                chunks.length = 0; // release the chunk copies before the string is decoded
                 finish(null, {
                     statusCode,
                     headers: res.headers,
@@ -576,7 +577,8 @@ export function executePinnedRequest(url, addresses, opts) {
 
 /**
  * SSRF-safe HTTP/HTTPS GET with manual redirect handling (up to 5 hops),
- * DNS re-validation + IP pinning on every hop, and a 2 MB response body cap.
+ * DNS re-validation + IP pinning on every hop, and a response body cap (2 MB unless the caller
+ * passes `maxBodyBytes`, e.g. 8 MB for homepages).
  *
  * @param {string} rawUrl
  * @param {{

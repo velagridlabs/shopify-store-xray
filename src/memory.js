@@ -11,10 +11,14 @@
 /** Resident memory of Node, the Apify SDK, cheerio and the signature tables, with headroom. */
 export const BASELINE_MEMORY_MB = 192;
 /**
- * Worst-case memory per store in flight: homepage (2 MB cap) and up to 3 contact pages as
- * strings and download buffers, a 2 MB `/products.json` and its parsed objects, three 3 MB child
- * sitemaps, plus garbage awaiting collection. DOMs are built and dropped synchronously, so at
- * most one exists per process at a time.
+ * Worst-case memory per store in flight. The homepage (8 MB cap) is downloaded and reduced to
+ * plain fields before any other request of the store starts; after it, up to 3 contact pages
+ * (4 MB caps) as strings and download buffers, one 4 MB `/products.json` page at a time and its
+ * parsed objects, three 3 MB child sitemaps, plus garbage awaiting collection. DOMs are built and
+ * dropped synchronously and their input is capped (MAX_DOM_HTML_CHARS), so at most one exists per
+ * process at a time. Measured with `npm run stress` (real socket + gunzip path, 30 stores, 5 in
+ * flight, 1,000-product catalogs): peak RSS 330-335 MiB with 0.6-1.9 MB homepages (the same as
+ * before the cap was raised) and 382-390 MiB when every homepage is 5.6 MB.
  */
 export const PER_STORE_MEMORY_MB = 64;
 export const MAX_CONCURRENCY = 20;

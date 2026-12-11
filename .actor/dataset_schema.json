@@ -10,7 +10,14 @@
         "type": "string"
       },
       "status": {
-        "type": "string"
+        "type": "string",
+        "enum": [
+          "ok",
+          "error",
+          "password_protected",
+          "store_closed"
+        ],
+        "description": "ok (billed) | error | password_protected | store_closed. Only ok rows are billed."
       },
       "platform": {
         "type": [
@@ -209,6 +216,24 @@
       },
       "analyzedAt": {
         "type": "string"
+      },
+      "billable": {
+        "type": "boolean"
+      },
+      "priceCurrency": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "pixelIds": {
+        "type": "object"
+      },
+      "catalogTruncated": {
+        "type": [
+          "boolean",
+          "null"
+        ]
       }
     }
   },
@@ -234,7 +259,9 @@
           "sitemapCollectionCount",
           "newestCollectionAt",
           "productSampleCount",
+          "catalogTruncated",
           "priceAvg",
+          "priceCurrency",
           "inStockRatio",
           "primaryEmail",
           "domainMxValid",
@@ -308,9 +335,17 @@
             "label": "Products (Sample)",
             "format": "number"
           },
+          "catalogTruncated": {
+            "label": "Sample Truncated",
+            "format": "boolean"
+          },
           "priceAvg": {
             "label": "Avg Price",
             "format": "number"
+          },
+          "priceCurrency": {
+            "label": "Price Currency",
+            "format": "text"
           },
           "inStockRatio": {
             "label": "In-Stock Ratio",
@@ -419,6 +454,7 @@
           "appCount",
           "apps",
           "pixels",
+          "pixelIds",
           "payments",
           "appsByCategory"
         ]
@@ -485,6 +521,10 @@
           "pixels": {
             "label": "Ad Pixels",
             "format": "array"
+          },
+          "pixelIds": {
+            "label": "Pixel IDs",
+            "format": "object"
           },
           "payments": {
             "label": "Payments",

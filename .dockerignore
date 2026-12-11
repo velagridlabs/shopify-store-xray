@@ -6,3 +6,4 @@ apify_storage
 .env.*
 test
 *.log
+scripts

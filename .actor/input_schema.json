@@ -22,6 +22,14 @@
       "description": "Fetch /products.json, /meta.json and a bounded set of /sitemap.xml files on Shopify stores to compute sample catalog size, sitemap product/collection counts, newest collection date, min/avg/max pricing, currency, in-stock ratio, top vendors, top product types, and latest product update timestamp.",
       "default": true
     },
+    "maxCatalogProducts": {
+      "title": "Max Catalog Products",
+      "type": "integer",
+      "description": "Most products sampled per store from /products.json, read in pages of 250 (50 to 5,000). Price statistics cover the whole sample; catalogTruncated says when the store has more products than were sampled.",
+      "default": 1000,
+      "minimum": 50,
+      "maximum": 5000
+    },
     "extractContacts": {
       "title": "Crawl Contact & Legal Pages",
       "type": "boolean",
